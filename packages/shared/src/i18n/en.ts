@@ -52,6 +52,7 @@ export const en = {
     anime: "Anime",
     save: "Save",
     cancel: "Cancel",
+    confirm: "Confirm",
     remove: "Remove",
     openDetails: "Open details",
     copyLink: "Copy link",

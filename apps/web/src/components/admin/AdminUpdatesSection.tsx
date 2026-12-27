@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
   Checkbox,
+  ConfirmDialog,
   Select,
   Skeleton,
   useToast,
@@ -232,6 +233,7 @@ export function AdminUpdatesSection() {
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [triggering, setTriggering] = useState(false);
+  const [confirmBreakingOpen, setConfirmBreakingOpen] = useState(false);
   const [expandedTag, setExpandedTag] = useState<string | null>(null);
 
   const [channel, setChannel] = useState<"stable" | "beta">("stable");
@@ -314,14 +316,8 @@ export function AdminUpdatesSection() {
     }
   };
 
-  const handleTriggerUpdate = async () => {
+  const executeTriggerUpdate = async () => {
     if (!status?.latestVersion) return;
-    if (
-      status.latestIsBreaking &&
-      !window.confirm(t("admin.updatesBreakingConfirm", { version: status.latestVersion }))
-    ) {
-      return;
-    }
     setTriggering(true);
     try {
       const res = await fetch("/api/v1/admin/updates/trigger", {
@@ -344,6 +340,15 @@ export function AdminUpdatesSection() {
     } finally {
       setTriggering(false);
     }
+  };
+
+  const handleTriggerUpdate = async () => {
+    if (!status?.latestVersion) return;
+    if (status.latestIsBreaking) {
+      setConfirmBreakingOpen(true);
+      return;
+    }
+    await executeTriggerUpdate();
   };
 
   if (loading) {
@@ -618,6 +623,24 @@ export function AdminUpdatesSection() {
           </div>
         )}
       </CardContent>
+
+      <ConfirmDialog
+        open={confirmBreakingOpen}
+        onClose={() => setConfirmBreakingOpen(false)}
+        onConfirm={async () => {
+          setConfirmBreakingOpen(false);
+          await executeTriggerUpdate();
+        }}
+        title={t("admin.updatesTriggerBtn")}
+        description={
+          status?.latestVersion
+            ? t("admin.updatesBreakingConfirm", { version: status.latestVersion })
+            : undefined
+        }
+        confirmLabel={t("admin.updatesTriggerBtn")}
+        cancelLabel={t("common.cancel")}
+        busy={triggering}
+      />
     </Card>
   );
 }
