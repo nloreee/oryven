@@ -12,10 +12,21 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { resetUnreadCountCache } from "../components/layout/NotificationBell.tsx";
+import { resetActiveRemindersCache } from "../hooks/useActiveReminders.ts";
+import { resetPluginUiExtensionsCache } from "../hooks/usePluginUiExtensions.ts";
 import { type SupportedLocale, useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
+
+function resetUserScopedUiCaches(): void {
+  apiClient.invalidateCache();
+  resetActiveRemindersCache();
+  resetPluginUiExtensionsCache();
+  resetUnreadCountCache();
+}
 
 export interface AuthContextValue {
   loading: boolean;
@@ -44,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const lastUserIdRef = useRef<string | null>(null);
 
   const refreshAuth = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -64,12 +76,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setAuthProviders(providers);
 
         if (bootstrap.status === "UNINITIALIZED") {
+          if (lastUserIdRef.current !== null) {
+            lastUserIdRef.current = null;
+            resetUserScopedUiCaches();
+          }
           setUser(null);
           setSession(null);
           return;
         }
 
         if (meResult.ok) {
+          const nextUserId = meResult.data.user.id;
+          if (lastUserIdRef.current !== null && lastUserIdRef.current !== nextUserId) {
+            resetUserScopedUiCaches();
+          }
+          lastUserIdRef.current = nextUserId;
           setUser(meResult.data.user);
           setSession(meResult.data.session);
           setSessionExpired(false);
@@ -82,6 +103,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           const err = meResult.err;
           if (err instanceof OryvenApiError && (err.status === 401 || err.status === 403)) {
+            if (lastUserIdRef.current !== null) {
+              lastUserIdRef.current = null;
+              resetUserScopedUiCaches();
+            }
             setUser(null);
             setSession(null);
             const hasStored = (() => {
@@ -137,6 +162,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const markSessionExpired = useCallback(() => {
+    lastUserIdRef.current = null;
+    resetUserScopedUiCaches();
     setUser(null);
     setSession(null);
     setSessionExpired(true);
@@ -154,6 +181,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     } finally {
+      lastUserIdRef.current = null;
+      resetUserScopedUiCaches();
       setUser(null);
       setSession(null);
       setSessionExpired(false);
@@ -169,6 +198,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     } finally {
+      lastUserIdRef.current = null;
+      resetUserScopedUiCaches();
       setUser(null);
       setSession(null);
       setSessionExpired(false);

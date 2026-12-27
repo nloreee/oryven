@@ -474,25 +474,8 @@ export function OverviewPage() {
       movieProgressByMediaId.set(p.mediaItemId, p);
     }
   }
+  const MAX_CONTINUE_WATCHING = 8;
   const inProgressMediaIds = new Set(inProgressItems.map((entry) => entry.mediaItemId));
-  const seenRewatchMediaIds = new Set<string>();
-  const rewatchingItems = playbackProgressItems.filter(
-    (
-      p,
-    ): p is PlaybackProgressEntry & {
-      mediaItem: NonNullable<PlaybackProgressEntry["mediaItem"]>;
-    } => {
-      if (p.positionSeconds <= 0 || !p.mediaItem) return false;
-      if (isDateInFuture(p.mediaItem.releaseDate)) return false;
-      if (inProgressMediaIds.has(p.mediaItemId)) return false;
-      if (p.mediaItem.mediaType === "movie" && p.tvEpisodeId) return false;
-      if (p.mediaItem.mediaType === "tv_show" && !p.tvEpisodeId) return false;
-      if (p.mediaItem.mediaType !== "movie" && p.mediaItem.mediaType !== "tv_show") return false;
-      if (seenRewatchMediaIds.has(p.mediaItemId)) return false;
-      seenRewatchMediaIds.add(p.mediaItemId);
-      return true;
-    },
-  );
   const continuableInProgress = inProgressItems
     .filter((entry) => {
       if (entry.status === "dropped") return false;
@@ -502,7 +485,29 @@ export function OverviewPage() {
       }
       return true;
     })
-    .slice(0, Math.max(0, 8 - rewatchingItems.length));
+    .slice(0, MAX_CONTINUE_WATCHING);
+  const seenProgressMediaIds = new Set<string>();
+  const remainingContinueSlots = Math.max(0, MAX_CONTINUE_WATCHING - continuableInProgress.length);
+  const rewatchingItems = playbackProgressItems
+    .filter(
+      (
+        p,
+      ): p is PlaybackProgressEntry & {
+        mediaItem: NonNullable<PlaybackProgressEntry["mediaItem"]>;
+      } => {
+        if (p.positionSeconds <= 0 || !p.mediaItem) return false;
+        if (p.libraryStatus === "dropped") return false;
+        if (isDateInFuture(p.mediaItem.releaseDate)) return false;
+        if (inProgressMediaIds.has(p.mediaItemId)) return false;
+        if (p.mediaItem.mediaType === "movie" && p.tvEpisodeId) return false;
+        if (p.mediaItem.mediaType === "tv_show" && !p.tvEpisodeId) return false;
+        if (p.mediaItem.mediaType !== "movie" && p.mediaItem.mediaType !== "tv_show") return false;
+        if (seenProgressMediaIds.has(p.mediaItemId)) return false;
+        seenProgressMediaIds.add(p.mediaItemId);
+        return true;
+      },
+    )
+    .slice(0, remainingContinueSlots);
   const hasContinueWatching = rewatchingItems.length > 0 || continuableInProgress.length > 0;
   const upcomingTrackedMedia = [
     ...inProgressItems.filter((entry) => isDateInFuture(entry.mediaItem?.releaseDate)),
@@ -841,11 +846,16 @@ export function OverviewPage() {
                             progress.episode.episodeNumber,
                           )
                         : null;
+                      const isCompletedRewatch = progress.libraryStatus === "completed";
+                      const progressText =
+                        progress.progressPercent > 0 ? `${progress.progressPercent}%` : null;
                       const subtitle = [
                         epCode ?? year,
-                        progress.progressPercent > 0
-                          ? `${t("history.rewatch")} · ${progress.progressPercent}%`
-                          : t("history.rewatch"),
+                        isCompletedRewatch
+                          ? progressText
+                            ? `${t("history.rewatch")} · ${progressText}`
+                            : t("history.rewatch")
+                          : progressText,
                       ]
                         .filter(Boolean)
                         .join(" · ");

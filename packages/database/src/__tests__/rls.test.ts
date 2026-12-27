@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase } from "../client.ts";
 import { runMigrations } from "../migrate.ts";
-import { withUserContext } from "../rls.ts";
+import { withSystemBypassRls, withUserContext } from "../rls.ts";
 import {
   collectionItems,
   collections,
@@ -16,7 +16,9 @@ import {
   userGoals,
   userMedia,
   userMutes,
+  userNotifications,
   users,
+  userTvIgnores,
 } from "../schema/index.ts";
 
 const OWNER_DATABASE_URL =
@@ -237,6 +239,12 @@ describe("PostgreSQL Row Level Security enforcement (non-superuser runtime role)
     if (mediaId && tvMediaId && userAId && userBId) {
       await ownerConn.db.transaction(async (tx) => {
         await tx.execute(sql`SELECT set_config('app.bypass_rls', 'on', true)`);
+        await tx.execute(
+          sql`DELETE FROM user_notifications WHERE user_id IN (${userAId}, ${userBId})`,
+        );
+        await tx.execute(
+          sql`DELETE FROM user_tv_ignores WHERE user_id IN (${userAId}, ${userBId})`,
+        );
         await tx.execute(sql`DELETE FROM import_errors WHERE user_id IN (${userAId}, ${userBId})`);
         await tx.execute(sql`DELETE FROM import_jobs WHERE user_id IN (${userAId}, ${userBId})`);
         await tx.execute(sql`DELETE FROM user_mutes WHERE muter_id IN (${userAId}, ${userBId})`);
@@ -505,6 +513,66 @@ describe("PostgreSQL Row Level Security enforcement (non-superuser runtime role)
           userId: userBId,
           itemIndex: 1,
           errorMessage: "Forged error",
+        });
+      }),
+      /row-level security policy/i,
+    );
+  });
+
+  it("allows withSystemBypassRls and enforces owner isolation on user_notifications and user_tv_ignores as oryven_app", async () => {
+    // 1. System bypass (used by worker reminder delivery and social notifications) works under non-superuser oryven_app
+    await withSystemBypassRls(appConn.db, async (tx) => {
+      await tx.insert(userNotifications).values([
+        { userId: userAId, type: "reminder", title: "Reminder for A" },
+        { userId: userBId, type: "reminder", title: "Reminder for B" },
+      ]);
+      await tx.insert(userTvIgnores).values([
+        { userId: userAId, mediaItemId: tvMediaId, seasonNumber: 1 },
+        { userId: userBId, mediaItemId: tvMediaId, seasonNumber: 1 },
+      ]);
+    });
+
+    const allNotifs = await withSystemBypassRls(appConn.db, (tx) =>
+      tx.select({ userId: userNotifications.userId }).from(userNotifications),
+    );
+    expect(allNotifs.some((r) => r.userId === userAId)).toBe(true);
+    expect(allNotifs.some((r) => r.userId === userBId)).toBe(true);
+
+    const allIgnores = await withSystemBypassRls(appConn.db, (tx) =>
+      tx.select({ userId: userTvIgnores.userId }).from(userTvIgnores),
+    );
+    expect(allIgnores.some((r) => r.userId === userAId)).toBe(true);
+    expect(allIgnores.some((r) => r.userId === userBId)).toBe(true);
+
+    // 2. Owner isolation under withUserContext
+    const notifsA = await withUserContext(appConn.db, userAId, (tx) =>
+      tx
+        .select({ userId: userNotifications.userId, title: userNotifications.title })
+        .from(userNotifications),
+    );
+    expect(notifsA).toHaveLength(1);
+    expect(notifsA[0]?.userId).toBe(userAId);
+    expect(notifsA[0]?.title).toBe("Reminder for A");
+
+    const ignoresA = await withUserContext(appConn.db, userAId, (tx) =>
+      tx.select({ userId: userTvIgnores.userId }).from(userTvIgnores),
+    );
+    expect(ignoresA).toHaveLength(1);
+    expect(ignoresA[0]?.userId).toBe(userAId);
+
+    // 3. Without context, oryven_app sees 0 rows
+    expect(
+      await appConn.db.select({ id: userNotifications.id }).from(userNotifications),
+    ).toHaveLength(0);
+    expect(await appConn.db.select({ id: userTvIgnores.id }).from(userTvIgnores)).toHaveLength(0);
+
+    // 4. Cross-user insert under withUserContext is blocked by RLS
+    await expectPgError(
+      withUserContext(appConn.db, userAId, async (tx) => {
+        await tx.insert(userNotifications).values({
+          userId: userBId,
+          type: "reminder",
+          title: "Forged notification",
         });
       }),
       /row-level security policy/i,

@@ -330,6 +330,13 @@
       "when": 1799056000000,
       "tag": "0046_unify_follow_friendships",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1799142400000,
+      "tag": "0047_fix_rls_bypass_value",
+      "breakpoints": true
     }
   ]
 }

@@ -176,6 +176,7 @@ export function DatePicker({
   const todayParts = parseIsoDate(today) ?? { year: 2026, month: 0, day: 1 };
 
   const [open, setOpen] = useState(false);
+  const [headerPicker, setHeaderPicker] = useState<"month" | "year" | null>(null);
   const [textValue, setTextValue] = useState(value);
   const [viewYear, setViewYear] = useState(parsed?.year ?? todayParts.year);
   const [viewMonth, setViewMonth] = useState(parsed?.month ?? todayParts.month);
@@ -194,7 +195,10 @@ export function DatePicker({
   }, [value]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setHeaderPicker(null);
+      return;
+    }
 
     const updatePosition = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
@@ -409,31 +413,85 @@ export function DatePicker({
                 <ChevronLeftIcon className="h-4 w-4" />
               </button>
 
-              <div className="flex items-center gap-1">
-                <select
+              <div className="relative flex items-center gap-1">
+                <button
+                  type="button"
                   aria-label={labels?.month ?? (isItalian ? "Mese" : "Month")}
-                  value={viewMonth}
-                  onChange={(e) => setViewMonth(Number(e.target.value))}
-                  className="rounded-lg border border-ink/[0.1] bg-canvas-subtle px-1.5 py-1 text-xs font-medium text-ink focus:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  aria-haspopup="listbox"
+                  aria-expanded={headerPicker === "month"}
+                  onClick={() => setHeaderPicker((prev) => (prev === "month" ? null : "month"))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-ink/[0.1] bg-canvas-subtle px-2 py-1 text-xs font-medium text-ink transition-colors hover:bg-ink/[0.06] focus:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  {monthNames.map((label, mIdx) => (
-                    <option key={label} value={mIdx}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <select
+                  <span>{monthNames[viewMonth]}</span>
+                </button>
+                <button
+                  type="button"
                   aria-label={labels?.year ?? (isItalian ? "Anno" : "Year")}
-                  value={viewYear}
-                  onChange={(e) => setViewYear(Number(e.target.value))}
-                  className="rounded-lg border border-ink/[0.1] bg-canvas-subtle px-1.5 py-1 text-xs font-medium text-ink focus:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  aria-haspopup="listbox"
+                  aria-expanded={headerPicker === "year"}
+                  onClick={() => setHeaderPicker((prev) => (prev === "year" ? null : "year"))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-ink/[0.1] bg-canvas-subtle px-2 py-1 text-xs font-medium text-ink transition-colors hover:bg-ink/[0.06] focus:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
+                  <span>{viewYear}</span>
+                </button>
+
+                {headerPicker === "month" && (
+                  <div
+                    role="listbox"
+                    aria-label={labels?.month ?? (isItalian ? "Mese" : "Month")}
+                    className="absolute left-0 top-full z-20 mt-1 max-h-48 w-36 overflow-y-auto rounded-xl border border-ink/[0.14] bg-surface p-1 shadow-xl"
+                  >
+                    {monthNames.map((label, mIdx) => (
+                      <button
+                        key={label}
+                        type="button"
+                        role="option"
+                        aria-selected={mIdx === viewMonth}
+                        onClick={() => {
+                          setViewMonth(mIdx);
+                          setHeaderPicker(null);
+                        }}
+                        className={cn(
+                          "flex w-full items-center rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
+                          mIdx === viewMonth
+                            ? "bg-accent/15 font-semibold text-accent-hover"
+                            : "text-ink hover:bg-ink/[0.07]",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {headerPicker === "year" && (
+                  <div
+                    role="listbox"
+                    aria-label={labels?.year ?? (isItalian ? "Anno" : "Year")}
+                    className="absolute right-0 top-full z-20 mt-1 max-h-48 w-24 overflow-y-auto rounded-xl border border-ink/[0.14] bg-surface p-1 shadow-xl"
+                  >
+                    {yearOptions.map((y) => (
+                      <button
+                        key={y}
+                        type="button"
+                        role="option"
+                        aria-selected={y === viewYear}
+                        onClick={() => {
+                          setViewYear(y);
+                          setHeaderPicker(null);
+                        }}
+                        className={cn(
+                          "flex w-full items-center justify-center rounded-lg px-2 py-1.5 text-xs tabular-nums transition-colors",
+                          y === viewYear
+                            ? "bg-accent/15 font-semibold text-accent-hover"
+                            : "text-ink hover:bg-ink/[0.07]",
+                        )}
+                      >
+                        {y}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <button

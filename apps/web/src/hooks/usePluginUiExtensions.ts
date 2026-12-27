@@ -39,6 +39,7 @@ let storeState: PluginUiExtensionsState = {
   loadedAt: null,
 };
 let inFlightFetch: Promise<void> | null = null;
+let fetchGeneration = 0;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -67,14 +68,17 @@ async function fetchPluginUiExtensions(force = false): Promise<void> {
     return inFlightFetch;
   }
 
+  const gen = fetchGeneration;
   storeState = { ...storeState, loading: storeState.loadedAt === null };
   emit();
 
   inFlightFetch = (async () => {
     try {
       const res = await fetch("/api/v1/plugins/ui-extensions", { credentials: "include" });
+      if (gen !== fetchGeneration) return;
       if (res.ok) {
         const data = (await res.json()) as { items?: PluginUiExtensionItem[] };
+        if (gen !== fetchGeneration) return;
         storeState = {
           items: Array.isArray(data.items) ? data.items : [],
           loading: false,
@@ -89,10 +93,13 @@ async function fetchPluginUiExtensions(force = false): Promise<void> {
       }
       emit();
     } catch {
+      if (gen !== fetchGeneration) return;
       storeState = { ...storeState, loading: false };
       emit();
     } finally {
-      inFlightFetch = null;
+      if (gen === fetchGeneration) {
+        inFlightFetch = null;
+      }
     }
   })();
 
@@ -104,6 +111,13 @@ export function invalidatePluginUiExtensions(): void {
   if (listeners.size > 0) {
     void fetchPluginUiExtensions(true);
   }
+}
+
+export function resetPluginUiExtensionsCache(): void {
+  fetchGeneration += 1;
+  storeState = { items: [], loading: false, loadedAt: null };
+  inFlightFetch = null;
+  emit();
 }
 
 export function usePluginUiExtensions(enabled = true) {

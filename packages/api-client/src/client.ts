@@ -240,9 +240,19 @@ export class OryvenApiClient {
       this.invalidateCache();
     }
 
-    const cacheKey = isCacheableGet
-      ? `${path}|${this.resolveActiveLocaleHeader()["X-Oryven-Locale"] ?? ""}`
-      : null;
+    const mergedHeaders = new Headers(this.defaultHeaders);
+    const activeLocaleHeaders = this.resolveActiveLocaleHeader();
+    for (const [k, v] of Object.entries(activeLocaleHeaders)) {
+      mergedHeaders.set(k, v);
+    }
+    if (init?.headers) {
+      new Headers(init.headers).forEach((v, k) => {
+        mergedHeaders.set(k, v);
+      });
+    }
+    const cacheLocale = mergedHeaders.get("x-oryven-locale") ?? "";
+    const cacheAuth = mergedHeaders.get("authorization") ?? "";
+    const cacheKey = isCacheableGet ? `${path}|${cacheLocale}|${cacheAuth}` : null;
 
     if (cacheKey && this.getCacheTtlMs > 0) {
       const cached = this.getCache.get(cacheKey);

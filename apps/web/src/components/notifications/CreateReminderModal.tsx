@@ -74,6 +74,7 @@ export function CreateReminderModal({
   const [note, setNote] = useState<string>("");
   const [channels, setChannels] = useState<NotificationChannelDto[]>([]);
   const [existingReminderId, setExistingReminderId] = useState<string | null>(null);
+  const [replacingOtherReminder, setReplacingOtherReminder] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Initialize modal state ONLY when transitioning from closed -> open
@@ -101,6 +102,7 @@ export function CreateReminderModal({
     setChannelId("");
     setNote("");
     setExistingReminderId(null);
+    setReplacingOtherReminder(false);
 
     if (episodes.length > 0) {
       const grouped: Record<number, ReminderEpisodeOption[]> = {};
@@ -143,6 +145,7 @@ export function CreateReminderModal({
                 : (activeItems.find((r) => r.scope === "media") ?? activeItems[0]);
           if (matched) {
             setExistingReminderId(matched.id);
+            setReplacingOtherReminder(false);
             setOffsetDays(matched.offsetDays ?? 0);
             setNotifyTime(matched.notifyTime ?? "09:00");
             setChannelId(matched.channelId ?? "");
@@ -152,6 +155,15 @@ export function CreateReminderModal({
               setScope(matched.scope);
               if (matched.seasonNumber !== null) setSeasonNumber(matched.seasonNumber);
               if (matched.tvEpisodeId) setEpisodeId(matched.tvEpisodeId);
+            }
+          } else if (activeItems.length > 0) {
+            // An active reminder already exists for this title with a different scope (e.g. media/season);
+            // warn the user that saving from Next Up / episode scope will replace it.
+            setReplacingOtherReminder(true);
+            const fallback = activeItems[0];
+            if (fallback) {
+              setChannelId(fallback.channelId ?? "");
+              setNote(fallback.note ?? "");
             }
           }
         }
@@ -318,6 +330,11 @@ export function CreateReminderModal({
         {existingReminderId && (
           <p className="rounded-xl border border-accent/25 bg-accent/10 px-3 py-2 text-xs text-ink">
             {t("reminders.existingActiveNotice")}
+          </p>
+        )}
+        {!existingReminderId && replacingOtherReminder && (
+          <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-ink">
+            {t("reminders.replacingExistingNotice")}
           </p>
         )}
         {mediaType === "tv_show" && (

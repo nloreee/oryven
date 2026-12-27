@@ -29,8 +29,18 @@ export function createDatabase(
 
   async function checkConnection(): Promise<{ ok: boolean; latencyMs: number; error?: string }> {
     const start = performance.now();
+    const HEALTH_TIMEOUT_MS = 2_500;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await sql`SELECT 1`;
+      await Promise.race([
+        sql`SELECT 1`,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Database health check timed out")),
+            HEALTH_TIMEOUT_MS,
+          );
+        }),
+      ]);
       return { ok: true, latencyMs: Math.round(performance.now() - start) };
     } catch (err) {
       return {
@@ -38,6 +48,8 @@ export function createDatabase(
         latencyMs: Math.round(performance.now() - start),
         error: err instanceof Error ? err.message : "Database connection failed",
       };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
