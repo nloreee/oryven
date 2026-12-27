@@ -38,7 +38,31 @@ import type { TmdbAdapterClient } from "../movies/tmdb.ts";
 import { computeUserTvProgressBatch, syncTvLibraryStatusAfterWatch } from "../tv/service.ts";
 import { NEXT_UP_ELIGIBLE_STATUSES } from "./next-up.ts";
 
-function toPlaybackProgressDto(row: UserPlaybackProgressRow) {
+function toPlaybackProgressDto(
+  row: UserPlaybackProgressRow,
+  media?: {
+    id: string;
+    mediaType:
+      | "movie"
+      | "tv_show"
+      | "anime"
+      | "manga"
+      | "book"
+      | "audiobook"
+      | "game"
+      | "music"
+      | "podcast";
+    title: string;
+    releaseDate: string | null;
+    posterUrl: string | null;
+  },
+  episode?: {
+    id: string;
+    seasonNumber: number;
+    episodeNumber: number;
+    name: string;
+  } | null,
+) {
   return {
     id: row.id,
     userId: row.userId,
@@ -47,6 +71,8 @@ function toPlaybackProgressDto(row: UserPlaybackProgressRow) {
     positionSeconds: row.positionSeconds,
     durationSeconds: row.durationSeconds ?? null,
     progressPercent: row.progressPercent,
+    ...(media ? { mediaItem: media } : {}),
+    ...(episode !== undefined ? { episode } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -424,6 +450,7 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
 
     app.openapi(listProgressRoute, async (c) => {
       const auth = getAuthContext(c);
+      const locale = resolveRequestLocale(c);
       const { mediaItemId, tvEpisodeId } = c.req.valid("query");
 
       const items = await withUserContext(deps.db, auth.user.id, async (tx) => {
@@ -435,12 +462,57 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
           filters.push(eq(userPlaybackProgress.tvEpisodeId, tvEpisodeId));
         }
         const rows = await tx
-          .select()
+          .select({
+            progress: userPlaybackProgress,
+            media: {
+              id: mediaItems.id,
+              mediaType: mediaItems.mediaType,
+              title: mediaItems.title,
+              releaseDate: mediaItems.releaseDate,
+              posterUrl: mediaItems.posterUrl,
+            },
+            episode: {
+              id: tvEpisodes.id,
+              seasonNumber: tvEpisodes.seasonNumber,
+              episodeNumber: tvEpisodes.episodeNumber,
+              name: tvEpisodes.name,
+            },
+          })
           .from(userPlaybackProgress)
+          .innerJoin(mediaItems, eq(userPlaybackProgress.mediaItemId, mediaItems.id))
+          .leftJoin(tvEpisodes, eq(userPlaybackProgress.tvEpisodeId, tvEpisodes.id))
           .where(and(...filters))
           .orderBy(desc(userPlaybackProgress.updatedAt))
           .limit(100);
-        return rows.map(toPlaybackProgressDto);
+
+        const [mediaLocMap, episodeLocMap] = await Promise.all([
+          loadMediaLocalizationMap(
+            deps.db,
+            rows.map((r) => r.media.id),
+            locale,
+          ),
+          loadEpisodeLocalizationMap(
+            deps.db,
+            rows.map((r) => r.episode?.id).filter((id): id is string => Boolean(id)),
+            locale,
+          ),
+        ]);
+
+        return rows.map((row) => {
+          const mediaLoc = mediaLocMap.get(row.media.id);
+          const localizedMedia = mediaLoc
+            ? {
+                ...row.media,
+                title: mediaLoc.title || row.media.title,
+                posterUrl: mediaLoc.posterUrl ?? row.media.posterUrl,
+              }
+            : row.media;
+          const epLoc = row.episode?.id ? episodeLocMap.get(row.episode.id) : undefined;
+          const localizedEp = row.episode?.id
+            ? { ...row.episode, name: epLoc?.name || row.episode.name }
+            : null;
+          return toPlaybackProgressDto(row.progress, localizedMedia, localizedEp);
+        });
       });
 
       return c.json({ items }, 200);

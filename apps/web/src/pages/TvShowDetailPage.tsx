@@ -1650,7 +1650,6 @@ export function TvShowDetailPage() {
                               const ignored = Boolean(episode.ignored);
                               const seasonIgnored = Boolean(activeSeason.season.ignored);
                               const partial =
-                                !watched &&
                                 !ignored &&
                                 episode.playbackProgress &&
                                 (episode.playbackProgress.progressPercent > 0 ||
@@ -1941,8 +1940,7 @@ export function TvShowDetailPage() {
                 </span>
               )}
             </div>
-            {inspectedEpisode.watchCount === 0 &&
-              inspectedEpisode.playbackProgress &&
+            {inspectedEpisode.playbackProgress &&
               (inspectedEpisode.playbackProgress.progressPercent > 0 ||
                 inspectedEpisode.playbackProgress.positionSeconds > 0) && (
                 <div className="space-y-1.5 rounded-xl border border-accent/25 bg-accent/10 p-3">
