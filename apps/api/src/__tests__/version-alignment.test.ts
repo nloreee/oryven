@@ -10,9 +10,9 @@ function readPkgVersion(relativeFromTest: string): string {
 }
 
 describe("Core release version alignment", () => {
-  it("keeps root package.json, app packages, and default APP_VERSION aligned to 1.2.1", () => {
+  it("keeps root package.json, app packages, and default APP_VERSION aligned to 1.2.2", () => {
     const rootVersion = readPkgVersion("../../../../package.json");
-    expect(rootVersion).toBe("1.2.1");
+    expect(rootVersion).toBe("1.2.2");
     expect(readPkgVersion("../../package.json")).toBe(rootVersion);
     expect(readPkgVersion("../../../web/package.json")).toBe(rootVersion);
     expect(readPkgVersion("../../../worker/package.json")).toBe(rootVersion);

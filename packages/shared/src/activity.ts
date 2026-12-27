@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { paginationMetaSchema } from "./api.ts";
-import { mediaTypeSchema } from "./media.ts";
+import { libraryStatusSchema, mediaTypeSchema } from "./media.ts";
 
 const MAX_FUTURE_WATCHED_AT_SKEW_MS = 5 * 60 * 1000;
 
@@ -85,6 +85,7 @@ export const activityEntrySchema = z.object({
   idempotencyKey: z.string().nullable(),
   mediaItem: activityMediaSummarySchema.optional(),
   episode: activityEpisodeSummarySchema.nullable().optional(),
+  libraryStatus: libraryStatusSchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -106,6 +107,9 @@ export const playbackProgressEntrySchema = z.object({
   positionSeconds: z.number().int().nonnegative(),
   durationSeconds: z.number().int().positive().nullable(),
   progressPercent: z.number().int().min(0).max(100),
+  mediaItem: activityMediaSummarySchema.optional(),
+  episode: activityEpisodeSummarySchema.nullable().optional(),
+  libraryStatus: libraryStatusSchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

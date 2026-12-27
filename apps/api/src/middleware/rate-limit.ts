@@ -7,33 +7,48 @@ interface RateLimitBucket {
   resetAt: number;
 }
 
+interface VerifiedIdentityCacheEntry {
+  identity: string;
+  expiresAt: number;
+}
+
 export interface RateLimitOptions {
   maxRequests: number;
   windowMs: number;
   /**
-   * Optional higher-capacity limit for authenticated read requests (`GET` / `HEAD`).
+   * Optional higher-capacity limit for verified authenticated read requests (`GET` / `HEAD`).
    * Keeps normal browsing bursts smooth while preserving strict limits on mutations
    * and unauthenticated traffic.
    */
   readMaxRequests?: number;
   /**
-   * Optional higher-capacity limit for authenticated bulk import requests
-   * (`X-Oryven-Import: 1` accompanied by a Bearer token or session cookie).
+   * Optional higher-capacity limit for verified authenticated bulk import requests
+   * (`X-Oryven-Import: 1` accompanied by a verified Bearer token or session cookie).
    */
   importMaxRequests?: number;
   /**
    * Bucket keying strategy:
-   * - `"identity"` (default): keys authenticated traffic by a short hash of the session cookie
-   *   or Bearer token so users behind the same reverse proxy/NAT do not share a single IP bucket;
-   *   falls back to client IP for unauthenticated requests.
+   * - `"identity"` (default): keys verified authenticated traffic by its resolved identity
+   *   so users behind the same reverse proxy/NAT do not share a single IP bucket;
+   *   always falls back to client IP for unauthenticated or unverified requests.
    * - `"ip"`: always keys by client IP (recommended for auth/login brute-force limiters).
    */
   keyBy?: "identity" | "ip";
   /**
-   * Session cookie name to inspect when deriving an authenticated identity key.
+   * Session cookie name to inspect when extracting a candidate credential.
    * Defaults to `"oryven_session"`.
    */
   sessionCookieName?: string;
+  /**
+   * Verifies a candidate raw session token or Bearer token and returns a stable identity key
+   * (e.g., `user:<id>`), or `null` if invalid. Required to grant identity-scoped buckets and
+   * elevated authenticated read/import limits; unverified credentials always fall back to IP.
+   */
+  verifyCredential?: (rawToken: string) => Promise<string | null> | string | null;
+  /**
+   * TTL in milliseconds for caching verified credential hashes in memory (default: 15_000).
+   */
+  verifiedCacheTtlMs?: number;
 }
 
 function extractCookieValue(cookieHeader: string | undefined, name: string): string | null {
@@ -49,19 +64,35 @@ function extractCookieValue(cookieHeader: string | undefined, name: string): str
   return null;
 }
 
+function extractCandidateToken(
+  authHeader: string | undefined,
+  cookieHeader: string | undefined,
+  cookieName: string,
+): string | null {
+  if (authHeader?.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer.length > 0) {
+      return bearer;
+    }
+  }
+  return extractCookieValue(cookieHeader, cookieName);
+}
+
 function hashCredential(raw: string): string {
   return createHash("sha256").update(raw).digest("hex").slice(0, 16);
 }
 
 /**
  * In-memory fixed-window rate limiter with differentiated read/mutation/import buckets
- * and optional session/token-aware keying for reverse-proxy / NAT environments.
+ * and verified session/token-aware keying for reverse-proxy / NAT environments.
  * Always bypasses `/health` and `/ready` probes.
  */
 export function createRateLimitMiddleware(options: RateLimitOptions): MiddlewareHandler {
   const buckets = new Map<string, RateLimitBucket>();
+  const verifiedCache = new Map<string, VerifiedIdentityCacheEntry>();
   const keyBy = options.keyBy ?? "identity";
   const cookieName = options.sessionCookieName ?? "oryven_session";
+  const verifiedCacheTtlMs = Math.max(0, options.verifiedCacheTtlMs ?? 15_000);
 
   return async (c, next) => {
     if (c.req.path === "/health" || c.req.path === "/ready") {
@@ -77,30 +108,76 @@ export function createRateLimitMiddleware(options: RateLimitOptions): Middleware
         }
       }
     }
+    if (verifiedCache.size > 10_000) {
+      for (const [key, entry] of verifiedCache) {
+        if (entry.expiresAt <= now) {
+          verifiedCache.delete(key);
+        }
+      }
+    }
 
     const ipKey =
       c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
       c.req.header("x-real-ip") ||
       "local";
 
-    const authHeader = c.req.header("authorization")?.trim();
-    const sessionCookie = extractCookieValue(c.req.header("cookie"), cookieName);
-    const credential = authHeader || sessionCookie;
-    const hasAuthCredential = Boolean(credential) || Boolean(c.req.header("cookie")?.trim());
+    const rawToken = extractCandidateToken(
+      c.req.header("authorization"),
+      c.req.header("cookie"),
+      cookieName,
+    );
 
+    let verifiedIdentity: string | null = null;
+    if (rawToken && options.verifyCredential) {
+      const tokenHash = hashCredential(rawToken);
+      const cached = verifiedCache.get(tokenHash);
+      if (cached && cached.expiresAt > now) {
+        verifiedIdentity = cached.identity;
+      } else {
+        if (cached) {
+          verifiedCache.delete(tokenHash);
+        }
+        // Prevent unauthenticated DB flooding: if this IP already exhausted its default IP bucket,
+        // skip credential verification and enforce the IP limit directly.
+        const ipDefaultBucket = buckets.get(`default:ip:${ipKey}`);
+        const ipDefaultExhausted =
+          ipDefaultBucket !== undefined &&
+          ipDefaultBucket.resetAt > now &&
+          ipDefaultBucket.count >= options.maxRequests;
+
+        if (!ipDefaultExhausted) {
+          try {
+            const resolved = await options.verifyCredential(rawToken);
+            if (resolved) {
+              verifiedIdentity = resolved;
+              if (verifiedCacheTtlMs > 0) {
+                verifiedCache.set(tokenHash, {
+                  identity: resolved,
+                  expiresAt: now + verifiedCacheTtlMs,
+                });
+              }
+            }
+          } catch {
+            // Fall back to IP bucket on verification error
+          }
+        }
+      }
+    }
+
+    const isVerifiedAuth = verifiedIdentity !== null;
     const baseClientKey =
-      keyBy === "identity" && credential ? `auth:${hashCredential(credential)}` : `ip:${ipKey}`;
+      keyBy === "identity" && verifiedIdentity ? `auth:${verifiedIdentity}` : `ip:${ipKey}`;
 
     const method = c.req.method.toUpperCase();
     const isReadMethod = method === "GET" || method === "HEAD";
     const isAuthenticatedImport =
       options.importMaxRequests !== undefined &&
-      hasAuthCredential &&
+      isVerifiedAuth &&
       c.req.header("x-oryven-import") === "1";
     const isAuthenticatedRead =
       !isAuthenticatedImport &&
       options.readMaxRequests !== undefined &&
-      hasAuthCredential &&
+      isVerifiedAuth &&
       isReadMethod;
 
     let effectiveLimit = options.maxRequests;

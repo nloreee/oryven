@@ -17,6 +17,7 @@ let state: ActiveRemindersState = {
 };
 
 let inFlightFetch: Promise<void> | null = null;
+let fetchGeneration = 0;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -49,18 +50,21 @@ export async function fetchActiveReminders(force = false): Promise<void> {
     return inFlightFetch;
   }
 
+  const gen = fetchGeneration;
   state = { ...state, loading: true };
   emit();
 
   inFlightFetch = (async () => {
     try {
       const res = await fetch("/api/v1/reminders", { credentials: "include" });
+      if (gen !== fetchGeneration) return;
       if (!res.ok) {
         state = { ...state, loading: false };
         emit();
         return;
       }
       const data = (await res.json()) as { items?: MediaReminderDto[] };
+      if (gen !== fetchGeneration) return;
       const active = (data.items ?? []).filter((item) => isActiveStatus(item.status));
       state = {
         items: active,
@@ -69,10 +73,13 @@ export async function fetchActiveReminders(force = false): Promise<void> {
       };
       emit();
     } catch {
+      if (gen !== fetchGeneration) return;
       state = { ...state, loading: false };
       emit();
     } finally {
-      inFlightFetch = null;
+      if (gen === fetchGeneration) {
+        inFlightFetch = null;
+      }
     }
   })();
 
@@ -89,6 +96,7 @@ export function invalidateActiveReminders(): void {
 }
 
 export function resetActiveRemindersCache(): void {
+  fetchGeneration += 1;
   state = { items: [], loading: false, loadedAt: null };
   inFlightFetch = null;
   emit();

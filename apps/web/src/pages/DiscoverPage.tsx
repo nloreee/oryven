@@ -804,6 +804,49 @@ export function DiscoverPage() {
                         }
                       },
                     },
+                    {
+                      id: "reminder",
+                      label: hasReminderForMedia(item.localMediaItemId)
+                        ? t("reminders.editReminderMenu")
+                        : t("reminders.setReminderMenu"),
+                      icon: hasReminderForMedia(item.localMediaItemId) ? (
+                        <BellRing className="h-3.5 w-3.5 text-accent" />
+                      ) : (
+                        <Bell className="h-3.5 w-3.5" />
+                      ),
+                      onSelect: () =>
+                        setReminderTarget({
+                          mediaItemId: item.localMediaItemId ?? null,
+                          mediaType: "tv_show",
+                          title: item.title,
+                          ensureLocalMediaItemId: async () => {
+                            const res = await fetch(
+                              `/api/v1/anime/import/anilist/${encodeURIComponent(item.anilistId)}`,
+                              { method: "POST", credentials: "include" },
+                            );
+                            const data = (await res.json().catch(() => ({}))) as {
+                              mediaItemId?: string;
+                            };
+                            if (!res.ok || !data.mediaItemId) {
+                              throw new Error(t("discover.importAnimeFailed"));
+                            }
+                            const id = data.mediaItemId;
+                            setAnimeResults((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    items: prev.items.map((entry) =>
+                                      entry.anilistId === item.anilistId
+                                        ? { ...entry, localMediaItemId: id }
+                                        : entry,
+                                    ),
+                                  }
+                                : prev,
+                            );
+                            return id;
+                          },
+                        }),
+                    },
                     ...(item.localMediaItemId
                       ? [
                           {

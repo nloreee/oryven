@@ -34,7 +34,14 @@ interface NotificationBellProps {
 
 let unreadCountCache: { count: number; loadedAt: number } | null = null;
 let unreadCountInFlight: Promise<number | null> | null = null;
+let unreadCountGeneration = 0;
 const UNREAD_COUNT_TTL_MS = 10_000;
+
+export function resetUnreadCountCache(): void {
+  unreadCountGeneration += 1;
+  unreadCountCache = null;
+  unreadCountInFlight = null;
+}
 
 async function fetchSharedUnreadCount(force = false): Promise<number | null> {
   if (!force && unreadCountCache && Date.now() - unreadCountCache.loadedAt < UNREAD_COUNT_TTL_MS) {
@@ -43,18 +50,23 @@ async function fetchSharedUnreadCount(force = false): Promise<number | null> {
   if (unreadCountInFlight) {
     return unreadCountInFlight;
   }
+  const gen = unreadCountGeneration;
   unreadCountInFlight = (async () => {
     try {
       const res = await fetch("/api/v1/notifications/unread-count", { credentials: "include" });
+      if (gen !== unreadCountGeneration) return null;
       if (!res.ok) return null;
       const data = (await res.json()) as { unreadCount?: number };
+      if (gen !== unreadCountGeneration) return null;
       const count = Number(data.unreadCount ?? 0);
       unreadCountCache = { count, loadedAt: Date.now() };
       return count;
     } catch {
       return null;
     } finally {
-      unreadCountInFlight = null;
+      if (gen === unreadCountGeneration) {
+        unreadCountInFlight = null;
+      }
     }
   })();
   return unreadCountInFlight;
@@ -103,9 +115,15 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
     }
   }, [user]);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
+    setUnreadCount(0);
+    setItems([]);
+    setOpen(false);
+    if (!userId) return;
     void fetchUnread();
-  }, [fetchUnread]);
+  }, [userId, fetchUnread]);
 
   useRealtimeRefresh(
     ["notifications"],

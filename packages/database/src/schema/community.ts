@@ -18,7 +18,8 @@ import { users } from "./users.ts";
 
 /**
  * Per-section privacy & community preferences (PD-026, PD-027, PD-030, PD-036).
- * Defaults: profile = "community", library/activity/reviews/lists = "private", autoPublishActivity = false.
+ * Defaults: profile/activity/reviews = "community", library = "followers",
+ * lists = "friends", autoPublishActivity = true.
  */
 export const userPrivacySettings = pgTable("user_privacy_settings", {
   userId: uuid("user_id")

@@ -659,7 +659,11 @@ export function registerNotificationsRoutes(
         }
 
         const [existingActive] = await tx
-          .select({ id: mediaReminders.id })
+          .select({
+            id: mediaReminders.id,
+            channelId: mediaReminders.channelId,
+            note: mediaReminders.note,
+          })
           .from(mediaReminders)
           .where(
             and(
@@ -677,12 +681,15 @@ export function registerNotificationsRoutes(
                 scope: requestedScope,
                 seasonNumber: resolvedSeasonNumber,
                 tvEpisodeId: resolvedEpisodeId,
-                channelId: parsed.data.channelId ?? null,
+                channelId:
+                  parsed.data.channelId !== undefined
+                    ? parsed.data.channelId
+                    : existingActive.channelId,
                 offsetDays,
                 notifyTime,
                 remindAt: remindAtDate,
                 status: initialStatus,
-                note: parsed.data.note ?? null,
+                note: parsed.data.note !== undefined ? parsed.data.note : existingActive.note,
                 updatedAt: new Date(),
               })
               .where(

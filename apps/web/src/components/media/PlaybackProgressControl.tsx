@@ -58,6 +58,7 @@ export interface PlaybackProgressControlProps {
   durationMinutes?: number | null;
   label?: string;
   compact?: boolean;
+  hideWhenEmpty?: boolean;
   initialProgress?: PlaybackProgressEntry | null;
   onChanged?: (next: PlaybackProgressEntry | null) => void;
 }
@@ -68,6 +69,7 @@ export function PlaybackProgressControl({
   durationMinutes = null,
   label,
   compact = false,
+  hideWhenEmpty = false,
   initialProgress,
   onChanged,
 }: PlaybackProgressControlProps) {
@@ -241,6 +243,9 @@ export function PlaybackProgressControl({
   const hasProgress = Boolean(progress && progress.positionSeconds > 0);
 
   if (!hasProgress && !editing) {
+    if (hideWhenEmpty) {
+      return null;
+    }
     return (
       <div className="flex items-center">
         <button
@@ -266,6 +271,7 @@ export function PlaybackProgressControl({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-1.5 text-ink-secondary">
               <Clock aria-hidden="true" className="h-3.5 w-3.5 text-accent" />
+              {label ? <span className="font-medium text-ink-secondary">{label} ·</span> : null}
               <span className="font-medium tabular-nums text-ink">
                 {formatPlaybackTimestamp(progress.positionSeconds)}
               </span>

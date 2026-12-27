@@ -340,8 +340,8 @@ export function PublicProfilePage() {
                           ? apiClient.unfollowUser(member.id)
                           : apiClient.followUser(member.id),
                       member.isFollowing || member.followPending
-                        ? `Unfollowed @${member.username}.`
-                        : `Followed @${member.username}.`,
+                        ? t("profile.unfollowedToast", { username: member.username })
+                        : t("profile.followedToast", { username: member.username }),
                     )
                   }
                 >

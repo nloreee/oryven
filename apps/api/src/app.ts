@@ -117,6 +117,18 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
     }),
   );
   app.use("*", createRequestLoggerMiddleware(options.logger));
+
+  const authService =
+    options.db && options.oidcProvider
+      ? new AuthService({
+          db: options.db,
+          oidcProvider: options.oidcProvider,
+          publicRegistrationEnabled: options.publicRegistrationEnabled,
+          sessionTtlSeconds: options.sessionTtlSeconds ?? 604_800,
+          dataDir: options.dataDir,
+        })
+      : null;
+
   app.use(
     "*",
     createRateLimitMiddleware({
@@ -126,6 +138,12 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
       importMaxRequests: Math.max(options.rateLimitMax * 5, 1500),
       keyBy: "identity",
       sessionCookieName: options.sessionCookieName ?? "oryven_session",
+      verifyCredential: authService
+        ? async (rawToken) => {
+            const resolved = await authService.authenticateToken(rawToken);
+            return resolved ? `user:${resolved.user.id}` : null;
+          }
+        : undefined,
     }),
   );
 
@@ -140,7 +158,7 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
     checkDatabase: options.checkDatabase,
   });
 
-  if (options.db && options.oidcProvider) {
+  if (options.db && options.oidcProvider && authService) {
     const cookieName = options.sessionCookieName ?? "oryven_session";
     const corsOrigins = options.corsOrigin.split(",").map((origin) => origin.trim());
     const authRateLimiter = createRateLimitMiddleware({
@@ -186,13 +204,6 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
       }),
     );
 
-    const authService = new AuthService({
-      db: options.db,
-      oidcProvider: options.oidcProvider,
-      publicRegistrationEnabled: options.publicRegistrationEnabled,
-      sessionTtlSeconds: options.sessionTtlSeconds ?? 604_800,
-      dataDir: options.dataDir,
-    });
     const requireAuth = createRequireAuthMiddleware(authService, cookieName);
 
     registerAuthRoutes(app, {

@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRateLimitMiddleware } from "../rate-limit.ts";
 
 describe("createRateLimitMiddleware", () => {
-  it("gives authenticated GET reads a separate higher-capacity bucket than mutations", async () => {
+  it("gives verified authenticated GET reads a separate higher-capacity bucket than mutations", async () => {
     const app = new Hono();
     app.use(
       "*",
@@ -12,6 +12,7 @@ describe("createRateLimitMiddleware", () => {
         readMaxRequests: 4,
         windowMs: 60_000,
         keyBy: "identity",
+        verifyCredential: (token) => (token === "user-token-a" ? "user:a" : null),
       }),
     );
     app.get("/items", (c) => c.json({ ok: true }));
@@ -40,7 +41,7 @@ describe("createRateLimitMiddleware", () => {
     expect(post3.status).toBe(429);
   });
 
-  it("isolates authenticated users sharing the same reverse-proxy IP", async () => {
+  it("isolates verified authenticated users sharing the same reverse-proxy IP", async () => {
     const app = new Hono();
     app.use(
       "*",
@@ -49,6 +50,11 @@ describe("createRateLimitMiddleware", () => {
         readMaxRequests: 2,
         windowMs: 60_000,
         keyBy: "identity",
+        verifyCredential: (token) => {
+          if (token === "session-a") return "user:a";
+          if (token === "session-b") return "user:b";
+          return null;
+        },
       }),
     );
     app.get("/me", (c) => c.json({ ok: true }));
@@ -65,6 +71,62 @@ describe("createRateLimitMiddleware", () => {
     // User B behind the exact same proxy IP is unaffected
     expect((await app.request("/me", { headers: userB })).status).toBe(200);
     expect((await app.request("/me", { headers: userB })).status).toBe(200);
+  });
+
+  it("prevents bucket spoofing and elevated limits via rotating fake cookies or Bearer headers", async () => {
+    const verifyCredential = vi.fn(async (token: string) =>
+      token === "real-token" ? "user:real" : null,
+    );
+    const app = new Hono();
+    app.use(
+      "*",
+      createRateLimitMiddleware({
+        maxRequests: 2,
+        readMaxRequests: 10,
+        importMaxRequests: 50,
+        windowMs: 60_000,
+        keyBy: "identity",
+        verifyCredential,
+      }),
+    );
+    app.get("/items", (c) => c.json({ ok: true }));
+    app.post("/import", (c) => c.json({ ok: true }));
+
+    const attackerIp = "198.51.100.77";
+
+    // Request 1: fake session cookie -> falls back to IP default bucket (limit = 2, NOT 10)
+    const r1 = await app.request("/items", {
+      headers: { "x-forwarded-for": attackerIp, cookie: "oryven_session=fake-1" },
+    });
+    expect(r1.status).toBe(200);
+    expect(r1.headers.get("X-RateLimit-Limit")).toBe("2");
+
+    // Request 2: rotating fake Bearer token + X-Oryven-Import -> same IP bucket (limit = 2, NOT 50)
+    const r2 = await app.request("/import", {
+      method: "POST",
+      headers: {
+        "x-forwarded-for": attackerIp,
+        authorization: "Bearer fake-2",
+        "x-oryven-import": "1",
+      },
+    });
+    expect(r2.status).toBe(200);
+    expect(r2.headers.get("X-RateLimit-Limit")).toBe("2");
+
+    // Request 3: another fake cookie -> blocked with 429 AND does not call verifyCredential again
+    const callsBeforeBlocked = verifyCredential.mock.calls.length;
+    const r3 = await app.request("/items", {
+      headers: { "x-forwarded-for": attackerIp, cookie: "oryven_session=fake-3" },
+    });
+    expect(r3.status).toBe(429);
+    expect(verifyCredential.mock.calls.length).toBe(callsBeforeBlocked);
+
+    // Arbitrary non-session cookie also stays in the IP default bucket
+    const r4 = await app.request("/items", {
+      headers: { "x-forwarded-for": "198.51.100.88", cookie: "theme=dark" },
+    });
+    expect(r4.status).toBe(200);
+    expect(r4.headers.get("X-RateLimit-Limit")).toBe("2");
   });
 
   it("enforces strict IP-based limiting when keyBy is 'ip'", async () => {
