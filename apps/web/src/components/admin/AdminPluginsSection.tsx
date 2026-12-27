@@ -36,7 +36,7 @@ import {
   Trash2,
   Unlink,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useI18n } from "../../i18n/I18nContext.tsx";
 
@@ -155,6 +155,7 @@ export function AdminPluginsSection() {
   const [pluginGitHubUrl, setPluginGitHubUrl] = useState("");
   const [pluginGitHubRef, setPluginGitHubRef] = useState("");
   const [pluginZipFile, setPluginZipFile] = useState<File | null>(null);
+  const pluginZipInputRef = useRef<HTMLInputElement | null>(null);
   const [installingPlugin, setInstallingPlugin] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updatingPluginId, setUpdatingPluginId] = useState<string | null>(null);
@@ -895,12 +896,27 @@ export function AdminPluginsSection() {
           >
             <div className="text-xs font-semibold text-ink">{t("admin.pluginsFromZip")}</div>
             <input
+              ref={pluginZipInputRef}
               type="file"
               accept=".zip,application/zip"
               aria-label={t("admin.pluginsFromZip")}
+              className="sr-only"
               onChange={(e) => setPluginZipFile(e.target.files?.[0] ?? null)}
-              className="block w-full min-w-0 max-w-full cursor-pointer rounded-xl border border-ink/[0.12] bg-surface px-3 py-2 text-xs text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-ink/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-ink hover:file:bg-ink/20"
             />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={installingPlugin}
+                onClick={() => pluginZipInputRef.current?.click()}
+              >
+                {t("admin.pluginsFromZip")}
+              </Button>
+              {pluginZipFile && (
+                <span className="truncate text-xs text-ink-secondary">{pluginZipFile.name}</span>
+              )}
+            </div>
             <p className="text-[11px] text-ink-muted">{t("admin.pluginsZipHint")}</p>
             <Button type="submit" size="sm" disabled={installingPlugin || !pluginZipFile}>
               {installingPlugin ? t("admin.pluginsUploading") : t("admin.pluginsUploadZipBtn")}

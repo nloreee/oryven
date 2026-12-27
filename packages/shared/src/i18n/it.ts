@@ -55,6 +55,7 @@ export const it: TranslationDictionary = {
     anime: "Anime",
     save: "Salva",
     cancel: "Annulla",
+    confirm: "Conferma",
     remove: "Rimuovi",
     openDetails: "Apri dettagli",
     copyLink: "Copia link",
