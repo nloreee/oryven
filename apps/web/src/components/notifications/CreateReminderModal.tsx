@@ -2,6 +2,7 @@ import type { MediaReminderDto, NotificationChannelDto, ReminderScope } from "@o
 import { Button, Dialog, Input, Select, TimePicker, useToast } from "@oryven/ui";
 import { Bell, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { invalidateActiveReminders } from "../../hooks/useActiveReminders.ts";
 import { useI18n } from "../../i18n/I18nContext.tsx";
 
 export interface ReminderSeasonOption {
@@ -116,10 +117,9 @@ export function CreateReminderModal({
         const [chRes, remRes] = await Promise.all([
           fetch("/api/v1/notifications/channels", { credentials: "include" }),
           mediaItemId
-            ? fetch(
-                `/api/v1/reminders?mediaItemId=${encodeURIComponent(mediaItemId)}&bucket=upcoming`,
-                { credentials: "include" },
-              )
+            ? fetch(`/api/v1/reminders?mediaItemId=${encodeURIComponent(mediaItemId)}`, {
+                credentials: "include",
+              })
             : Promise.resolve(null),
         ]);
         if (chRes.ok) {
@@ -128,18 +128,30 @@ export function CreateReminderModal({
         }
         if (remRes?.ok) {
           const remData = (await remRes.json()) as { items?: MediaReminderDto[] };
-          const existing = remData.items?.[0];
-          if (existing) {
-            setExistingReminderId(existing.id);
-            setOffsetDays(existing.offsetDays ?? 0);
-            setNotifyTime(existing.notifyTime ?? "09:00");
-            setChannelId(existing.channelId ?? "");
-            setNote(existing.note ?? "");
+          const activeItems = (remData.items ?? []).filter(
+            (r) => r.status === "upcoming" || r.status === "needs_scheduling",
+          );
+          const matched =
+            defaultScope === "episode" && defaultEpisode
+              ? activeItems.find(
+                  (r) => r.scope === "episode" && r.tvEpisodeId === defaultEpisode.id,
+                )
+              : defaultScope === "season" && defaultSeasonNumber !== null
+                ? activeItems.find(
+                    (r) => r.scope === "season" && r.seasonNumber === defaultSeasonNumber,
+                  )
+                : (activeItems.find((r) => r.scope === "media") ?? activeItems[0]);
+          if (matched) {
+            setExistingReminderId(matched.id);
+            setOffsetDays(matched.offsetDays ?? 0);
+            setNotifyTime(matched.notifyTime ?? "09:00");
+            setChannelId(matched.channelId ?? "");
+            setNote(matched.note ?? "");
             // Only override scope/season/episode when opened from the generic header button
             if (defaultScope === "media" && !defaultEpisode && defaultSeasonNumber === null) {
-              setScope(existing.scope);
-              if (existing.seasonNumber !== null) setSeasonNumber(existing.seasonNumber);
-              if (existing.tvEpisodeId) setEpisodeId(existing.tvEpisodeId);
+              setScope(matched.scope);
+              if (matched.seasonNumber !== null) setSeasonNumber(matched.seasonNumber);
+              if (matched.tvEpisodeId) setEpisodeId(matched.tvEpisodeId);
             }
           }
         }
@@ -249,6 +261,7 @@ export function CreateReminderModal({
           : t("reminders.createdToast"),
         "success",
       );
+      invalidateActiveReminders();
       onCreated?.();
       onClose();
     } catch {
@@ -269,6 +282,7 @@ export function CreateReminderModal({
       if (res.ok) {
         notify(t("reminders.deletedToast"), "info");
         setExistingReminderId(null);
+        invalidateActiveReminders();
         onCreated?.();
         onClose();
       }
@@ -484,22 +498,22 @@ export function CreateReminderModal({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <div>
-            {existingReminderId && (
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-state-crimson-soft"
-                disabled={saving}
-                onClick={() => void handleRemoveExisting()}
-              >
-                <Trash2 className="h-4 w-4" />
-                {t("reminders.removeBtn")}
-              </Button>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 border-t border-ink/[0.08] pt-3">
+          {existingReminderId && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-state-crimson-soft"
+              aria-label={t("reminders.removeBtn")}
+              title={t("reminders.removeBtn")}
+              disabled={saving}
+              onClick={() => void handleRemoveExisting()}
+            >
+              <Trash2 className="h-4 w-4" />
+              {t("reminders.removeShortBtn")}
+            </Button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
             <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>
               {t("common.cancel")}
             </Button>

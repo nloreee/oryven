@@ -25,6 +25,8 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Bell,
+  BellRing,
   Compass,
   Copy,
   ExternalLink,
@@ -39,7 +41,9 @@ import {
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { MediaPoster } from "../components/media/MediaPoster.tsx";
+import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
@@ -51,6 +55,12 @@ export function CollectionDetailPage() {
   const { markSessionExpired } = useAuth();
   const { t, formatApiError } = useI18n();
   const { notify } = useToast();
+  const { hasReminderForMedia } = useActiveReminders();
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string;
+    mediaType: "movie" | "tv_show";
+    title: string;
+  } | null>(null);
 
   const [detail, setDetail] = useState<CollectionDetailResponse | null>(null);
   useDocumentTitle(detail?.collection.name);
@@ -416,6 +426,23 @@ export function CollectionDetailPage() {
                       onSelect: () => navigate(detailPath),
                     },
                     {
+                      id: "reminder",
+                      label: hasReminderForMedia(item.mediaItem.id)
+                        ? t("reminders.editReminderMenu")
+                        : t("reminders.setReminderMenu"),
+                      icon: hasReminderForMedia(item.mediaItem.id) ? (
+                        <BellRing className="h-3.5 w-3.5 text-accent" />
+                      ) : (
+                        <Bell className="h-3.5 w-3.5" />
+                      ),
+                      onSelect: () =>
+                        setReminderTarget({
+                          mediaItemId: item.mediaItem.id,
+                          mediaType: item.mediaItem.mediaType === "tv_show" ? "tv_show" : "movie",
+                          title: item.mediaItem.title,
+                        }),
+                    },
+                    {
                       id: "copy-link",
                       label: t("common.copyLink"),
                       icon: <Copy className="h-3.5 w-3.5" />,
@@ -683,6 +710,16 @@ export function CollectionDetailPage() {
         cancelLabel={t("common.cancel")}
         busy={deletingCollection}
       />
+
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
+        />
+      )}
     </div>
   );
 }

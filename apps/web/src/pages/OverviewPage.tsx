@@ -24,6 +24,8 @@ import {
 } from "@oryven/ui";
 import {
   ArrowRight,
+  Bell,
+  BellRing,
   Bookmark,
   Check,
   CheckCircle2,
@@ -47,7 +49,12 @@ import { MediaCard } from "../components/media/MediaCard.tsx";
 import { MediaPoster } from "../components/media/MediaPoster.tsx";
 import { formatPlaybackTimestamp } from "../components/media/PlaybackProgressControl.tsx";
 import { QuickAddModal } from "../components/media/QuickAddModal.tsx";
+import {
+  CreateReminderModal,
+  type ReminderEpisodeOption,
+} from "../components/notifications/CreateReminderModal.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import {
@@ -107,6 +114,16 @@ export function OverviewPage() {
   const { t, formatApiError } = useI18n();
   const navigate = useNavigate();
   const { notify } = useToast();
+  const { hasReminderForMedia, hasEpisodeReminder } = useActiveReminders();
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string | null;
+    mediaType: "movie" | "tv_show";
+    title: string;
+    defaultScope?: "media" | "season" | "episode";
+    defaultSeasonNumber?: number | null;
+    defaultEpisode?: ReminderEpisodeOption | null;
+    ensureLocalMediaItemId?: () => Promise<string>;
+  } | null>(null);
 
   const [quickQuery, setQuickQuery] = useState("");
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -365,6 +382,11 @@ export function OverviewPage() {
     href: string,
     title: string,
     entry?: LibraryEntry | null,
+    reminderMedia?: {
+      mediaItemId: string | null;
+      mediaType: "movie" | "tv_show";
+      ensureLocalMediaItemId?: () => Promise<string>;
+    },
   ): ContextMenuAction[] => {
     const actions: ContextMenuAction[] = [
       {
@@ -374,6 +396,36 @@ export function OverviewPage() {
         onSelect: () => navigate(href),
       },
     ];
+    const resolvedReminderMedia =
+      reminderMedia ??
+      (entry
+        ? {
+            mediaItemId: entry.mediaItemId,
+            mediaType: (entry.mediaItem?.mediaType === "tv_show" ? "tv_show" : "movie") as
+              | "movie"
+              | "tv_show",
+          }
+        : undefined);
+    if (resolvedReminderMedia) {
+      const hasReminder = hasReminderForMedia(resolvedReminderMedia.mediaItemId);
+      actions.push({
+        id: "reminder",
+        label: hasReminder ? t("reminders.editReminderMenu") : t("reminders.setReminderMenu"),
+        icon: hasReminder ? (
+          <BellRing className="h-3.5 w-3.5 text-accent" />
+        ) : (
+          <Bell className="h-3.5 w-3.5" />
+        ),
+        onSelect: () =>
+          setReminderTarget({
+            mediaItemId: resolvedReminderMedia.mediaItemId,
+            mediaType: resolvedReminderMedia.mediaType,
+            title,
+            defaultScope: "media",
+            ensureLocalMediaItemId: resolvedReminderMedia.ensureLocalMediaItemId,
+          }),
+      });
+    }
     if (entry) {
       actions.push(
         {
@@ -597,6 +649,9 @@ export function OverviewPage() {
                         item.nextEpisode.seasonNumber,
                         item.nextEpisode.episodeNumber,
                       );
+                      const hasEpReminder =
+                        hasEpisodeReminder(item.mediaItemId, item.nextEpisode.id) ||
+                        hasReminderForMedia(item.mediaItemId);
                       const nextUpActions: ContextMenuAction[] = [
                         {
                           id: "open",
@@ -610,6 +665,32 @@ export function OverviewPage() {
                           icon: <Check className="h-3.5 w-3.5" />,
                           disabled: loggingNextUpId === item.nextEpisode.id,
                           onSelect: () => void handleQuickLogNextEpisode(item),
+                        },
+                        {
+                          id: "reminder",
+                          label: hasEpReminder
+                            ? t("reminders.editReminderMenu")
+                            : t("reminders.setReminderMenu"),
+                          icon: hasEpReminder ? (
+                            <BellRing className="h-3.5 w-3.5 text-accent" />
+                          ) : (
+                            <Bell className="h-3.5 w-3.5" />
+                          ),
+                          onSelect: () =>
+                            setReminderTarget({
+                              mediaItemId: item.mediaItemId,
+                              mediaType: "tv_show",
+                              title: item.title,
+                              defaultScope: "episode",
+                              defaultSeasonNumber: item.nextEpisode.seasonNumber,
+                              defaultEpisode: {
+                                id: item.nextEpisode.id,
+                                seasonNumber: item.nextEpisode.seasonNumber,
+                                episodeNumber: item.nextEpisode.episodeNumber,
+                                name: item.nextEpisode.name,
+                                airDate: item.nextEpisode.airDate,
+                              },
+                            }),
                         },
                         {
                           id: "copy",
@@ -801,7 +882,10 @@ export function OverviewPage() {
                     <ContextMenu
                       key={`upcoming-tv-${item.mediaItemId}`}
                       title={item.title}
-                      items={buildCardContextActions(`/tv/${item.mediaItemId}`, item.title)}
+                      items={buildCardContextActions(`/tv/${item.mediaItemId}`, item.title, null, {
+                        mediaItemId: item.mediaItemId,
+                        mediaType: "tv_show",
+                      })}
                     >
                       <MediaCard
                         to={`/tv/${item.mediaItemId}`}
@@ -1059,7 +1143,17 @@ export function OverviewPage() {
                 <ContextMenu
                   key={`${item.mediaType}-${item.tmdbId}`}
                   title={item.title}
-                  items={buildCardContextActions(href, item.title)}
+                  items={buildCardContextActions(href, item.title, null, {
+                    mediaItemId: item.localMediaItemId ?? null,
+                    mediaType: item.mediaType === "tv_show" ? "tv_show" : "movie",
+                    ensureLocalMediaItemId: async () => {
+                      const imported =
+                        item.mediaType === "tv_show"
+                          ? await apiClient.importTmdbTvShow(item.tmdbId)
+                          : await apiClient.importTmdbMovie(item.tmdbId);
+                      return imported.item.id;
+                    },
+                  })}
                 >
                   <div className="relative">
                     <span
@@ -1107,6 +1201,20 @@ export function OverviewPage() {
         onClose={() => setQuickAddOpen(false)}
         onAdded={() => void loadHome()}
       />
+
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
+          defaultScope={reminderTarget.defaultScope}
+          defaultSeasonNumber={reminderTarget.defaultSeasonNumber}
+          defaultEpisode={reminderTarget.defaultEpisode}
+          ensureLocalMediaItemId={reminderTarget.ensureLocalMediaItemId}
+        />
+      )}
     </div>
   );
 }

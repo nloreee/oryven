@@ -30,6 +30,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Bell,
+  BellRing,
   Bookmark,
   Calendar,
   Check,
@@ -69,6 +70,7 @@ import {
   PluginMediaDetailSections,
 } from "../components/plugins/PluginMediaDetailSections.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
@@ -123,6 +125,11 @@ export function TvShowDetailPage() {
     seasonNumber: number | null;
     episode: ReminderEpisodeOption | null;
   }>({ open: false, scope: "media", seasonNumber: null, episode: null });
+  const resolvedMediaItemId = detail?.item.id ?? mediaItemId ?? null;
+  const { hasMediaScopeReminder, hasSeasonReminder, hasEpisodeReminder } = useActiveReminders(
+    Boolean(resolvedMediaItemId),
+  );
+  const hasShowReminder = hasMediaScopeReminder(resolvedMediaItemId);
   const [logModalEpisodeId, setLogModalEpisodeId] = useState<string | null>(null);
   const [inspectedEpisode, setInspectedEpisode] = useState<TvEpisode | null>(null);
   const [detailTab, setDetailTab] = useState<"overview" | "activity">("overview");
@@ -1112,7 +1119,12 @@ export function TvShowDetailPage() {
               {t("detail.addToCollection")}
             </Button>
             <Button
-              variant="secondary"
+              variant={hasShowReminder ? "subtle" : "secondary"}
+              className={
+                hasShowReminder
+                  ? "border-accent/40 bg-accent/15 text-accent-hover hover:bg-accent/20"
+                  : undefined
+              }
               onClick={() =>
                 setReminderModalState({
                   open: true,
@@ -1122,8 +1134,12 @@ export function TvShowDetailPage() {
                 })
               }
             >
-              <Bell className="h-4 w-4" />
-              {t("reminders.setReminderBtn")}
+              {hasShowReminder ? (
+                <BellRing className="h-4 w-4 text-accent" />
+              ) : (
+                <Bell className="h-4 w-4" />
+              )}
+              {hasShowReminder ? t("reminders.activeReminderBtn") : t("reminders.setReminderBtn")}
             </Button>
             <PluginMediaDetailActions
               mediaType="tv"
@@ -1472,21 +1488,40 @@ export function TvShowDetailPage() {
                                   </Button>
                                 );
                               })()}
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() =>
-                                setReminderModalState({
-                                  open: true,
-                                  scope: "season",
-                                  seasonNumber: activeSeason.season.seasonNumber,
-                                  episode: null,
-                                })
-                              }
-                            >
-                              <Bell className="h-4 w-4" />
-                              {t("reminders.setSeasonReminderBtn")}
-                            </Button>
+                            {(() => {
+                              const activeSeasonHasReminder = hasSeasonReminder(
+                                resolvedMediaItemId,
+                                activeSeason.season.seasonNumber,
+                              );
+                              return (
+                                <Button
+                                  variant={activeSeasonHasReminder ? "subtle" : "secondary"}
+                                  size="sm"
+                                  className={
+                                    activeSeasonHasReminder
+                                      ? "border-accent/40 bg-accent/15 text-accent-hover hover:bg-accent/20"
+                                      : undefined
+                                  }
+                                  onClick={() =>
+                                    setReminderModalState({
+                                      open: true,
+                                      scope: "season",
+                                      seasonNumber: activeSeason.season.seasonNumber,
+                                      episode: null,
+                                    })
+                                  }
+                                >
+                                  {activeSeasonHasReminder ? (
+                                    <BellRing className="h-4 w-4 text-accent" />
+                                  ) : (
+                                    <Bell className="h-4 w-4" />
+                                  )}
+                                  {activeSeasonHasReminder
+                                    ? t("reminders.activeSeasonReminderBtn")
+                                    : t("reminders.setSeasonReminderBtn")}
+                                </Button>
+                              );
+                            })()}
                           </div>
                         </div>
                       </CardHeader>
@@ -1746,28 +1781,53 @@ export function TvShowDetailPage() {
                                         <EyeOff className="h-3.5 w-3.5" />
                                       )}
                                     </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      aria-label={t("reminders.setEpisodeReminderAria", { code })}
-                                      title={t("reminders.setReminderBtn")}
-                                      onClick={() =>
-                                        setReminderModalState({
-                                          open: true,
-                                          scope: "episode",
-                                          seasonNumber: episode.seasonNumber,
-                                          episode: {
-                                            id: episode.id,
-                                            seasonNumber: episode.seasonNumber,
-                                            episodeNumber: episode.episodeNumber,
-                                            name: episode.name,
-                                            airDate: episode.airDate,
-                                          },
-                                        })
-                                      }
-                                    >
-                                      <Bell className="h-3.5 w-3.5" />
-                                    </Button>
+                                    {(() => {
+                                      const epHasReminder = hasEpisodeReminder(
+                                        resolvedMediaItemId,
+                                        episode.id,
+                                      );
+                                      return (
+                                        <Button
+                                          variant="ghost"
+                                          size="sm"
+                                          className={
+                                            epHasReminder
+                                              ? "bg-accent/15 text-accent-hover hover:bg-accent/25"
+                                              : undefined
+                                          }
+                                          aria-label={
+                                            epHasReminder
+                                              ? t("reminders.editEpisodeReminderAria", { code })
+                                              : t("reminders.setEpisodeReminderAria", { code })
+                                          }
+                                          title={
+                                            epHasReminder
+                                              ? t("reminders.activeReminderBtn")
+                                              : t("reminders.setReminderBtn")
+                                          }
+                                          onClick={() =>
+                                            setReminderModalState({
+                                              open: true,
+                                              scope: "episode",
+                                              seasonNumber: episode.seasonNumber,
+                                              episode: {
+                                                id: episode.id,
+                                                seasonNumber: episode.seasonNumber,
+                                                episodeNumber: episode.episodeNumber,
+                                                name: episode.name,
+                                                airDate: episode.airDate,
+                                              },
+                                            })
+                                          }
+                                        >
+                                          {epHasReminder ? (
+                                            <BellRing className="h-3.5 w-3.5 text-accent" />
+                                          ) : (
+                                            <Bell className="h-3.5 w-3.5" />
+                                          )}
+                                        </Button>
+                                      );
+                                    })()}
                                     <Button
                                       variant="ghost"
                                       size="sm"
