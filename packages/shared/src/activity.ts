@@ -106,6 +106,8 @@ export const playbackProgressEntrySchema = z.object({
   positionSeconds: z.number().int().nonnegative(),
   durationSeconds: z.number().int().positive().nullable(),
   progressPercent: z.number().int().min(0).max(100),
+  mediaItem: activityMediaSummarySchema.optional(),
+  episode: activityEpisodeSummarySchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

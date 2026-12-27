@@ -689,9 +689,11 @@ export function MovieDetailPage() {
                 onSaveRating={handleInlineRatingSave}
                 onSaveNotes={handleInlineNotesSave}
                 contextualSlot={
-                  detail && (status === "in_progress" || status === "paused") ? (
+                  detail ? (
                     <PlaybackProgressControl
                       compact
+                      hideWhenEmpty={status !== "in_progress" && status !== "paused"}
+                      label={status === "completed" ? t("history.rewatch") : undefined}
                       mediaItemId={detail.item.id}
                       durationMinutes={detail.item.movieDetails?.runtimeMinutes ?? null}
                     />
@@ -720,7 +722,7 @@ export function MovieDetailPage() {
                     {detail.recentActivities.map((entry) => (
                       <li
                         key={entry.id}
-                        className="flex items-start justify-between gap-3 rounded-xl border border-ink/[0.08] bg-canvas-subtle px-3.5 py-2.5"
+                        className="flex items-center justify-between gap-3 rounded-xl border border-ink/[0.08] bg-canvas-subtle px-3.5 py-2.5"
                       >
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">

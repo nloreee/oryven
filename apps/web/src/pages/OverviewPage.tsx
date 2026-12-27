@@ -474,6 +474,25 @@ export function OverviewPage() {
       movieProgressByMediaId.set(p.mediaItemId, p);
     }
   }
+  const inProgressMediaIds = new Set(inProgressItems.map((entry) => entry.mediaItemId));
+  const seenRewatchMediaIds = new Set<string>();
+  const rewatchingItems = playbackProgressItems.filter(
+    (
+      p,
+    ): p is PlaybackProgressEntry & {
+      mediaItem: NonNullable<PlaybackProgressEntry["mediaItem"]>;
+    } => {
+      if (p.positionSeconds <= 0 || !p.mediaItem) return false;
+      if (isDateInFuture(p.mediaItem.releaseDate)) return false;
+      if (inProgressMediaIds.has(p.mediaItemId)) return false;
+      if (p.mediaItem.mediaType === "movie" && p.tvEpisodeId) return false;
+      if (p.mediaItem.mediaType === "tv_show" && !p.tvEpisodeId) return false;
+      if (p.mediaItem.mediaType !== "movie" && p.mediaItem.mediaType !== "tv_show") return false;
+      if (seenRewatchMediaIds.has(p.mediaItemId)) return false;
+      seenRewatchMediaIds.add(p.mediaItemId);
+      return true;
+    },
+  );
   const continuableInProgress = inProgressItems
     .filter((entry) => {
       if (entry.status === "dropped") return false;
@@ -483,7 +502,8 @@ export function OverviewPage() {
       }
       return true;
     })
-    .slice(0, 8);
+    .slice(0, Math.max(0, 8 - rewatchingItems.length));
+  const hasContinueWatching = rewatchingItems.length > 0 || continuableInProgress.length > 0;
   const upcomingTrackedMedia = [
     ...inProgressItems.filter((entry) => isDateInFuture(entry.mediaItem?.releaseDate)),
     ...watchlistItems.filter(
@@ -793,7 +813,7 @@ export function OverviewPage() {
             )}
 
             {/* Continue Watching */}
-            {(loading || continuableInProgress.length > 0) && (
+            {(loading || hasContinueWatching) && (
               <section aria-label={t("home.continueWatching")} className="space-y-4">
                 <ProgrammeSectionHeader
                   title={t("home.continueWatching")}
@@ -810,6 +830,47 @@ export function OverviewPage() {
                   </div>
                 ) : (
                   <div className="stagger-grid grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
+                    {rewatchingItems.map((progress) => {
+                      const media = progress.mediaItem;
+                      const year = formatReleaseYear(media.releaseDate);
+                      const cardHref = mediaDetailPath(progress.mediaItemId, media.mediaType);
+                      const cardTitle = media.title || t("home.untitled");
+                      const epCode = progress.episode
+                        ? formatEpisodeCode(
+                            progress.episode.seasonNumber,
+                            progress.episode.episodeNumber,
+                          )
+                        : null;
+                      const subtitle = [
+                        epCode ?? year,
+                        progress.progressPercent > 0
+                          ? `${t("history.rewatch")} · ${progress.progressPercent}%`
+                          : t("history.rewatch"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <ContextMenu
+                          key={`rewatch-${progress.id}`}
+                          title={cardTitle}
+                          items={buildCardContextActions(cardHref, cardTitle, null, {
+                            mediaItemId: progress.mediaItemId,
+                            mediaType: media.mediaType === "tv_show" ? "tv_show" : "movie",
+                          })}
+                        >
+                          <MediaCard
+                            to={cardHref}
+                            title={cardTitle}
+                            subtitle={subtitle}
+                            posterUrl={media.posterUrl}
+                            mediaType={normalizeDisplayMediaType(media.mediaType)}
+                            progressPercent={
+                              progress.progressPercent > 0 ? progress.progressPercent : undefined
+                            }
+                          />
+                        </ContextMenu>
+                      );
+                    })}
                     {continuableInProgress.map((entry) => {
                       const media = entry.mediaItem;
                       const year = formatReleaseYear(media?.releaseDate);

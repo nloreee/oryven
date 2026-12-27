@@ -353,7 +353,9 @@ export function CompactPersonalControls({
       </div>
 
       {/* Optional contextual playback progress */}
-      {contextualSlot && <div className="border-t border-ink/[0.06] pt-3">{contextualSlot}</div>}
+      {contextualSlot && (
+        <div className="border-t border-ink/[0.06] pt-3 empty:hidden">{contextualSlot}</div>
+      )}
 
       {/* Discreet collapsible Private Notes with autosave */}
       <div className="border-t border-ink/[0.06] pt-2.5">
