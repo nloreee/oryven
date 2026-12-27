@@ -48,6 +48,7 @@ export interface CreateAppOptions {
   corsOrigin: string;
   publicRegistrationEnabled: boolean;
   rateLimitMax: number;
+  rateLimitReadMax?: number;
   authRateLimitMax?: number;
   rateLimitWindowMs: number;
   logger: Logger;
@@ -120,8 +121,11 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
     "*",
     createRateLimitMiddleware({
       maxRequests: options.rateLimitMax,
+      readMaxRequests: options.rateLimitReadMax ?? Math.max(options.rateLimitMax * 2, 600),
       windowMs: options.rateLimitWindowMs,
       importMaxRequests: Math.max(options.rateLimitMax * 5, 1500),
+      keyBy: "identity",
+      sessionCookieName: options.sessionCookieName ?? "oryven_session",
     }),
   );
 
@@ -142,6 +146,7 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
     const authRateLimiter = createRateLimitMiddleware({
       maxRequests: options.authRateLimitMax ?? 20,
       windowMs: options.rateLimitWindowMs,
+      keyBy: "ip",
     });
 
     app.use("/api/v1/auth/login", authRateLimiter);

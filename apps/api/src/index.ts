@@ -54,6 +54,7 @@ const app = createApp({
   corsOrigin: env.CORS_ORIGIN,
   publicRegistrationEnabled: env.PUBLIC_REGISTRATION_ENABLED,
   rateLimitMax: env.RATE_LIMIT_MAX,
+  rateLimitReadMax: env.RATE_LIMIT_READ_MAX,
   authRateLimitMax: env.AUTH_RATE_LIMIT_MAX,
   rateLimitWindowMs: env.RATE_LIMIT_WINDOW_MS,
   logger,
