@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
   Checkbox,
+  ConfirmDialog,
   EmptyState,
   Input,
   Select,
@@ -112,6 +113,11 @@ export function DeclarativePluginRenderer({
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<{
+    action: PluginUiAction;
+    actionKey: string;
+    message: string;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -174,7 +180,7 @@ export function DeclarativePluginRenderer({
     }
   };
 
-  const executeAction = async (action: PluginUiAction, actionKey: string) => {
+  const executeAction = async (action: PluginUiAction, actionKey: string, confirmed = false) => {
     if (action.type === "copy") {
       const resolved = interpolateTemplate(action.value, scope);
       await navigator.clipboard.writeText(resolved).catch(() => {});
@@ -223,7 +229,12 @@ export function DeclarativePluginRenderer({
     }
 
     if (action.type === "route") {
-      if (action.confirm && !window.confirm(interpolateTemplate(action.confirm, scope))) {
+      if (action.confirm && !confirmed) {
+        setPendingConfirmAction({
+          action,
+          actionKey,
+          message: interpolateTemplate(action.confirm, scope),
+        });
         return;
       }
       setBusyAction(actionKey);
@@ -736,5 +747,24 @@ export function DeclarativePluginRenderer({
     );
   }
 
-  return <div className="space-y-4">{renderNode(document.root, "root")}</div>;
+  return (
+    <div className="space-y-4">
+      {renderNode(document.root, "root")}
+      <ConfirmDialog
+        open={Boolean(pendingConfirmAction)}
+        onClose={() => setPendingConfirmAction(null)}
+        onConfirm={async () => {
+          if (!pendingConfirmAction) return;
+          const target = pendingConfirmAction;
+          setPendingConfirmAction(null);
+          await executeAction(target.action, target.actionKey, true);
+        }}
+        title={t("common.confirm")}
+        description={pendingConfirmAction?.message}
+        confirmLabel={t("common.confirm")}
+        cancelLabel={t("common.cancel")}
+        busy={busyAction !== null}
+      />
+    </div>
+  );
 }

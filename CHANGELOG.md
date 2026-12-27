@@ -2,6 +2,28 @@
 
 All notable changes to Oryven will be documented in this file.
 
+## [1.2.1] — 2026-12-27
+
+Community social graph unification, expanded activity feed, media reminders UX polish, rate-limit & client fetch performance improvements, and `@oryven/ui` native control audit.
+
+### Community & Social Graph (`#310`, `#311`, `#312`, `0046`)
+
+- **Unified Follow & Friendship Model (`#312`, `0046_unify_follow_friendships.sql`):** Made `user_follows` the single source of truth for social relationships — unidirectional follows set `isFollowing` / `isFollowedBy`, and **mutual accepted follows automatically form a friendship (`isFriend`)**. Unfollowing ends the friendship without removing the other user's follow. Removed separate friend-request endpoints and UI flows; profiles and member lists now show `Friends` / `Follows you` badges and a unified `Follow` / `Follow back` / `Following` / `Requested` action.
+  - **Upgrade note:** Migration `0046_unify_follow_friendships.sql` migrates existing accepted `user_friendships` into bidirectional accepted `user_follows`, converts pending friend requests into unidirectional follows (honoring `require_follow_approval`), and sets `user_privacy_settings.auto_publish_activity` default to `true`. Take a full PostgreSQL backup before upgrading.
+- **Fix Watched Content Missing from Community Feed (`#310`):** Changed default `autoPublishActivity` to `true` (still strictly governed by per-section `activityVisibility`, blocks, and mutes), queried `media_activity` directly with `batchRelationAndPrivacy` and `tv_episodes` metadata (`SxxExx`), and added live `"community"` realtime refresh on watch/library/collection mutations.
+- **Expanded Community Activity Feed (`#311`):** Added structured feed cards for **Watch activities** (movies & TV episodes), **Reviews** (with spoiler reveal guard), **Library updates** (completed / started / planned, deduplicated against recent watch/review entries), and **Shared collections** (with item counts, reactions, and comments), plus feed type filters (`all`, `activity`, `review`, `library`, `collection`), `friends` scope, and progressive loading (`Load more`).
+
+### Media Reminders UX (`#305`, `#306`, `#307`, `#308`)
+
+- **Visual Active States (`#305`):** Added a shared `useActiveReminders` store with in-flight deduplication and realtime refresh; movie, TV show, season, and episode reminder buttons now highlight with `BellRing`, accent styling, and dedicated active labels immediately upon create/update/delete.
+- **Context Menus & Quick Access (`#306`):** Added reminder actions to Library (grid, list, table + active badge indicator), Home/Overview (Next Up, In Progress, Watchlist, Upcoming, Trending), Discover (with automatic local import), Collections, and a quick reminders link with active count inside `NotificationBell`.
+- **Modal Footer & Panel Animations (`#307`, `#308`):** Fixed `CreateReminderModal` footer alignment with a compact `Remove` action and right-aligned primary buttons (`ml-auto`), and migrated `MediaRemindersPanel` to `@oryven/ui` `Tabs` with `motion/react-m` + `AnimatePresence` transitions respecting `prefers-reduced-motion`.
+
+### Performance, Rate Limiting & Design System (`#304`, `#309`)
+
+- **Rate Limiter & Client Fetch Optimization (`#304`):** Added per-session/token keying (`keyBy: "identity"`) so users behind the same reverse proxy/NAT do not share a single IP bucket (keeping strict IP keying on auth/bootstrap endpoints), added differentiated authenticated read bucket (`RATE_LIMIT_READ_MAX`, default `600`/min), added in-flight `GET` deduplication, short-lived `GET` cache (`2500ms` TTL, invalidated on mutations), and `429` `Retry-After` single-retry backoff in `@oryven/api-client`, plus shared stores for `usePluginUiExtensions` and `NotificationBell` unread counts.
+- **Native HTML Controls Audit (`#309`):** Added `RangeSlider` to `@oryven/ui`, fixed `Checkbox` native input hit-area for pointer/E2E reliability, and replaced all remaining native `<input>` controls and `window.confirm()` calls across `apps/web` with `@oryven/ui` components (`Input`, `Checkbox`, `RangeSlider`, `ConfirmDialog`, and custom file picker triggers).
+
 ## [1.2.0] — 2026-12-26
 
 Major feature, community, i18n, performance, and UX polish release across Web, API, Worker, and the Plugin Platform.

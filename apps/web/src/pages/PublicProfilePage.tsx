@@ -320,6 +320,15 @@ export function PublicProfilePage() {
               </Link>
             ) : (
               <>
+                {member.isFriend && (
+                  <Badge variant="accent">
+                    <Users className="h-3 w-3" />
+                    {t("profile.mutualFriendsBadge")}
+                  </Badge>
+                )}
+                {!member.isFriend && member.isFollowedBy && (
+                  <Badge variant="neutral">{t("profile.followsYouBadge")}</Badge>
+                )}
                 <Button
                   size="sm"
                   variant={member.isFollowing ? "subtle" : "primary"}
@@ -327,10 +336,10 @@ export function PublicProfilePage() {
                   onClick={() =>
                     void runRelationAction(
                       () =>
-                        member.isFollowing
+                        member.isFollowing || member.followPending
                           ? apiClient.unfollowUser(member.id)
                           : apiClient.followUser(member.id),
-                      member.isFollowing
+                      member.isFollowing || member.followPending
                         ? `Unfollowed @${member.username}.`
                         : `Followed @${member.username}.`,
                     )
@@ -344,29 +353,14 @@ export function PublicProfilePage() {
                   ) : (
                     <>
                       <UserPlus className="h-3.5 w-3.5" />
-                      {member.followPending ? t("profile.requestedBtn") : t("profile.followBtn")}
+                      {member.followPending
+                        ? t("profile.requestedBtn")
+                        : member.isFollowedBy
+                          ? t("profile.followBackBtn")
+                          : t("profile.followBtn")}
                     </>
                   )}
                 </Button>
-
-                {!member.isFriend && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={busyAction || member.friendRequestPending}
-                    onClick={() =>
-                      void runRelationAction(
-                        () => apiClient.requestFriend(member.id),
-                        `Friend request sent to @${member.username}.`,
-                      )
-                    }
-                  >
-                    <Users className="h-3.5 w-3.5" />
-                    {member.friendRequestPending
-                      ? t("profile.requestSentBtn")
-                      : t("profile.addFriendBtn")}
-                  </Button>
-                )}
 
                 <DropdownMenu
                   align="right"

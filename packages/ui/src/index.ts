@@ -46,6 +46,7 @@ export {
 } from "./components/input.tsx";
 export { Pagination, type PaginationProps } from "./components/pagination.tsx";
 export { ProgressBar, type ProgressBarProps } from "./components/progress.tsx";
+export { RangeSlider, type RangeSliderProps } from "./components/range-slider.tsx";
 export { PosterSkeleton, Skeleton } from "./components/skeleton.tsx";
 export { type TabItem, Tabs, type TabsProps } from "./components/tabs.tsx";
 export { ToastProvider, type ToastTone, useToast } from "./components/toast.tsx";

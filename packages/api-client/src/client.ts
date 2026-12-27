@@ -119,6 +119,7 @@ export class OryvenApiError extends Error {
   readonly params?: Record<string, string | number>;
   readonly requestId?: string;
   readonly details?: unknown;
+  readonly retryAfterSeconds?: number;
 
   constructor(options: {
     status: number;
@@ -128,6 +129,7 @@ export class OryvenApiError extends Error {
     params?: Record<string, string | number>;
     requestId?: string;
     details?: unknown;
+    retryAfterSeconds?: number;
   }) {
     super(options.message);
     this.name = "OryvenApiError";
@@ -137,7 +139,23 @@ export class OryvenApiError extends Error {
     this.params = options.params;
     this.requestId = options.requestId;
     this.details = options.details;
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
+}
+
+function parseRetryAfterSeconds(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (!trimmed) return undefined;
+  const asNumber = Number(trimmed);
+  if (Number.isFinite(asNumber) && asNumber >= 0) {
+    return Math.ceil(asNumber);
+  }
+  const asDate = Date.parse(trimmed);
+  if (!Number.isNaN(asDate)) {
+    return Math.max(0, Math.ceil((asDate - Date.now()) / 1000));
+  }
+  return undefined;
 }
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -146,6 +164,14 @@ export interface OryvenApiClientOptions {
   baseUrl?: string;
   fetch?: FetchLike;
   headers?: Record<string, string>;
+  /** Deduplicate concurrent identical GET requests (default: true). */
+  dedupeInFlightGets?: boolean;
+  /** Optional short-lived TTL cache for GET requests in milliseconds (default: 0 = disabled). */
+  getCacheTtlMs?: number;
+  /** Retry GET requests once on HTTP 429 respecting Retry-After (default: true). */
+  retryOnRateLimit?: boolean;
+  /** Maximum Retry-After delay in ms to automatically wait before retrying (default: 5000). */
+  maxRateLimitRetryDelayMs?: number;
 }
 
 /**
@@ -155,6 +181,12 @@ export class OryvenApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly defaultHeaders: Record<string, string>;
+  private readonly dedupeInFlightGets: boolean;
+  private readonly getCacheTtlMs: number;
+  private readonly retryOnRateLimit: boolean;
+  private readonly maxRateLimitRetryDelayMs: number;
+  private readonly inFlightGets = new Map<string, Promise<unknown>>();
+  private readonly getCache = new Map<string, { value: unknown; expiresAt: number }>();
 
   constructor(options: OryvenApiClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
@@ -163,6 +195,23 @@ export class OryvenApiClient {
       Accept: "application/json",
       ...options.headers,
     };
+    this.dedupeInFlightGets = options.dedupeInFlightGets ?? true;
+    this.getCacheTtlMs = Math.max(0, options.getCacheTtlMs ?? 0);
+    this.retryOnRateLimit = options.retryOnRateLimit ?? true;
+    this.maxRateLimitRetryDelayMs = Math.max(0, options.maxRateLimitRetryDelayMs ?? 5_000);
+  }
+
+  /** Clears cached GET responses (all entries, or those matching a path prefix). */
+  invalidateCache(pathPrefix?: string): void {
+    if (!pathPrefix) {
+      this.getCache.clear();
+      return;
+    }
+    for (const key of this.getCache.keys()) {
+      if (key.startsWith(pathPrefix)) {
+        this.getCache.delete(key);
+      }
+    }
   }
 
   private resolveActiveLocaleHeader(): Record<string, string> {
@@ -184,66 +233,140 @@ export class OryvenApiClient {
   }
 
   private async request<T>(path: string, init?: RequestInit, expectBody = true): Promise<T> {
-    const url = `${this.baseUrl}${path}`;
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        credentials: "include",
-        ...init,
-        headers: {
-          ...this.defaultHeaders,
-          ...this.resolveActiveLocaleHeader(),
-          ...(init?.body ? { "Content-Type": "application/json" } : {}),
-          ...(init?.headers ?? {}),
-        },
-      });
-    } catch {
-      const hint = path.includes("/activity")
-        ? "If you use an ad blocker or privacy extension, check that it is not blocking /api/v1/activity on this host."
-        : "Check that the Oryven API is reachable and no browser extension is blocking the request.";
-      throw new OryvenApiError({
-        status: 0,
-        code: "SERVICE_UNAVAILABLE",
-        message: `Network request failed (${path}). ${hint}`,
-      });
+    const method = (init?.method ?? "GET").toUpperCase();
+    const isCacheableGet = method === "GET" && expectBody && !init?.signal && !init?.body;
+
+    if (method !== "GET" && method !== "HEAD") {
+      this.invalidateCache();
     }
 
-    const rawText = await response.text();
-    let parsedBody: unknown;
-    if (rawText.length > 0) {
-      try {
-        parsedBody = JSON.parse(rawText);
-      } catch {
-        parsedBody = undefined;
+    const cacheKey = isCacheableGet
+      ? `${path}|${this.resolveActiveLocaleHeader()["X-Oryven-Locale"] ?? ""}`
+      : null;
+
+    if (cacheKey && this.getCacheTtlMs > 0) {
+      const cached = this.getCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.value as T;
+      }
+      if (cached) {
+        this.getCache.delete(cacheKey);
       }
     }
 
-    if (!response.ok) {
-      const errPayload = parseApiErrorPayload(parsedBody);
-      if (errPayload) {
+    if (cacheKey && this.dedupeInFlightGets) {
+      const existing = this.inFlightGets.get(cacheKey);
+      if (existing) {
+        return existing as Promise<T>;
+      }
+    }
+
+    const execute = async (attempt = 0): Promise<T> => {
+      const url = `${this.baseUrl}${path}`;
+      let response: Response;
+      try {
+        response = await this.fetchImpl(url, {
+          credentials: "include",
+          ...init,
+          headers: {
+            ...this.defaultHeaders,
+            ...this.resolveActiveLocaleHeader(),
+            ...(init?.body ? { "Content-Type": "application/json" } : {}),
+            ...(init?.headers ?? {}),
+          },
+        });
+      } catch {
+        const hint = path.includes("/activity")
+          ? "If you use an ad blocker or privacy extension, check that it is not blocking /api/v1/activity on this host."
+          : "Check that the Oryven API is reachable and no browser extension is blocking the request.";
         throw new OryvenApiError({
-          status: response.status,
-          code: errPayload.code,
-          message: errPayload.message,
-          messageCode: errPayload.messageCode,
-          params: errPayload.params,
-          requestId: errPayload.requestId,
-          details: errPayload.details,
+          status: 0,
+          code: "SERVICE_UNAVAILABLE",
+          message: `Network request failed (${path}). ${hint}`,
         });
       }
 
-      throw new OryvenApiError({
-        status: response.status,
-        code: response.status === 503 ? "SERVICE_UNAVAILABLE" : "INTERNAL_ERROR",
-        message: `Request to ${path} failed with status ${response.status}`,
+      const retryAfterSeconds = parseRetryAfterSeconds(
+        response.headers?.get("Retry-After") ?? null,
+      );
+      if (
+        response.status === 429 &&
+        attempt === 0 &&
+        this.retryOnRateLimit &&
+        (method === "GET" || method === "HEAD")
+      ) {
+        const delayMs = (retryAfterSeconds ?? 1) * 1000;
+        if (delayMs > 0 && delayMs <= this.maxRateLimitRetryDelayMs) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          return execute(attempt + 1);
+        }
+      }
+
+      const rawText = await response.text();
+      let parsedBody: unknown;
+      if (rawText.length > 0) {
+        try {
+          parsedBody = JSON.parse(rawText);
+        } catch {
+          parsedBody = undefined;
+        }
+      }
+
+      if (!response.ok) {
+        const errPayload = parseApiErrorPayload(parsedBody);
+        if (errPayload) {
+          throw new OryvenApiError({
+            status: response.status,
+            code: errPayload.code,
+            message: errPayload.message,
+            messageCode: errPayload.messageCode,
+            params: errPayload.params,
+            requestId: errPayload.requestId,
+            details: errPayload.details,
+            retryAfterSeconds,
+          });
+        }
+
+        throw new OryvenApiError({
+          status: response.status,
+          code:
+            response.status === 429
+              ? "RATE_LIMITED"
+              : response.status === 503
+                ? "SERVICE_UNAVAILABLE"
+                : "INTERNAL_ERROR",
+          message: `Request to ${path} failed with status ${response.status}`,
+          retryAfterSeconds,
+        });
+      }
+
+      if (!expectBody) {
+        return undefined as T;
+      }
+
+      if (cacheKey && this.getCacheTtlMs > 0) {
+        if (this.getCache.size >= 200) {
+          const oldestKey = this.getCache.keys().next().value;
+          if (oldestKey) this.getCache.delete(oldestKey);
+        }
+        this.getCache.set(cacheKey, {
+          value: parsedBody,
+          expiresAt: Date.now() + this.getCacheTtlMs,
+        });
+      }
+
+      return parsedBody as T;
+    };
+
+    if (cacheKey && this.dedupeInFlightGets) {
+      const promise = execute().finally(() => {
+        this.inFlightGets.delete(cacheKey);
       });
+      this.inFlightGets.set(cacheKey, promise);
+      return promise;
     }
 
-    if (!expectBody) {
-      return undefined as T;
-    }
-
-    return parsedBody as T;
+    return execute();
   }
 
   async getHealth(): Promise<HealthResponse> {
@@ -888,16 +1011,6 @@ export class OryvenApiClient {
     );
   }
 
-  async requestFriend(userId: string): Promise<void> {
-    await this.request<void>(
-      `/api/v1/community/users/${encodeURIComponent(userId)}/friend`,
-      {
-        method: "POST",
-      },
-      false,
-    );
-  }
-
   async blockUser(userId: string): Promise<void> {
     await this.request<void>(
       `/api/v1/community/users/${encodeURIComponent(userId)}/block`,
@@ -944,11 +1057,17 @@ export class OryvenApiClient {
 
   async getCommunityFeed(query?: {
     mode?: "chronological" | "ranked";
-    scope?: "following" | "discover";
+    scope?: "following" | "discover" | "friends";
+    kind?: "all" | "activity" | "review" | "library" | "collection";
+    limit?: number;
+    offset?: number;
   }): Promise<CommunityFeedResponse> {
     const params = new URLSearchParams();
     if (query?.mode) params.set("mode", query.mode);
     if (query?.scope) params.set("scope", query.scope);
+    if (query?.kind) params.set("kind", query.kind);
+    if (query?.limit !== undefined) params.set("limit", String(query.limit));
+    if (query?.offset !== undefined) params.set("offset", String(query.offset));
     const qs = params.toString();
     return this.request(`/api/v1/community/feed${qs ? `?${qs}` : ""}`);
   }

@@ -80,6 +80,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
       }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
+      }
       return route.fulfill({ status: 404, json: {} });
     });
 
@@ -126,6 +129,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
         return route.fulfill({
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
+      }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
       }
       return route.fulfill({ status: 404, json: {} });
     });
@@ -209,6 +215,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
         return route.fulfill({
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
+      }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
       }
       return route.fulfill({ status: 404, json: {} });
     });
@@ -670,6 +679,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
       }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
+      }
       return route.fulfill({ status: 404, json: {} });
     });
 
@@ -829,6 +841,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
         return route.fulfill({
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
+      }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
       }
       return route.fulfill({ status: 404, json: {} });
     });
@@ -1383,6 +1398,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
       }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
+      }
       return route.fulfill({ status: 404, json: {} });
     });
 
@@ -1615,6 +1633,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
       }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
+      }
       return route.fulfill({ status: 404, json: {} });
     });
 
@@ -1776,6 +1797,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
         return route.fulfill({
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
+      }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
       }
       return route.fulfill({ status: 404, json: {} });
     });
@@ -2010,6 +2034,9 @@ test.describe("Oryven Complete UI/UX Flows", () => {
         return route.fulfill({
           json: { items: [], unreadCount: 0, page: 1, pageSize: 20, hasMore: false },
         });
+      }
+      if (url.pathname === "/api/v1/reminders") {
+        return route.fulfill({ json: { items: [] } });
       }
       return route.fulfill({ status: 404, json: {} });
     });

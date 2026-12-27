@@ -2,7 +2,6 @@ import {
   type OryvenDatabase,
   userBlocks,
   userFollows,
-  userFriendships,
   userMutes,
   userPrivacySettings,
   withUserContext,
@@ -18,7 +17,7 @@ export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = {
   reviewsVisibility: "community",
   listsVisibility: "friends",
   requireFollowApproval: false,
-  autoPublishActivity: false,
+  autoPublishActivity: true,
 };
 
 export function normalizeVisibility(raw?: string | null): SectionVisibility {
@@ -100,11 +99,38 @@ export async function getMutedUserIds(db: OryvenDatabase, userId: string): Promi
   return new Set(rows.map((r) => r.mutedId));
 }
 
+/**
+ * Returns user IDs who share a mutual accepted follow with `userId` (unified friendship model, #312).
+ */
+export async function getMutualFriendIds(db: OryvenDatabase, userId: string): Promise<Set<string>> {
+  const [followingRows, followerRows] = await Promise.all([
+    db
+      .select({ uid: userFollows.followingId })
+      .from(userFollows)
+      .where(and(eq(userFollows.followerId, userId), eq(userFollows.status, "accepted"))),
+    db
+      .select({ uid: userFollows.followerId })
+      .from(userFollows)
+      .where(and(eq(userFollows.followingId, userId), eq(userFollows.status, "accepted"))),
+  ]);
+
+  const followerSet = new Set(followerRows.map((r) => r.uid));
+  const mutual = new Set<string>();
+  for (const row of followingRows) {
+    if (followerSet.has(row.uid)) {
+      mutual.add(row.uid);
+    }
+  }
+  return mutual;
+}
+
 export interface RelationContext {
   isSelf: boolean;
   isBlocked: boolean;
   isFollowing: boolean;
+  isFollowedBy: boolean;
   followPending: boolean;
+  /** Derived strictly from mutual accepted follows (#312). */
   isFriend: boolean;
   friendRequestPending: boolean;
   friendRequestDirection: "incoming" | "outgoing" | null;
@@ -121,6 +147,7 @@ export async function getRelationContext(
       isSelf: true,
       isBlocked: false,
       isFollowing: false,
+      isFollowedBy: false,
       followPending: false,
       isFriend: false,
       friendRequestPending: false,
@@ -129,47 +156,46 @@ export async function getRelationContext(
     };
   }
 
-  const [blocked, followRows, friendRows, mutedSet] = await Promise.all([
+  const [blocked, followRows, mutedSet] = await Promise.all([
     isBlockedBetween(db, viewerId, targetId),
     db
-      .select({ status: userFollows.status })
-      .from(userFollows)
-      .where(and(eq(userFollows.followerId, viewerId), eq(userFollows.followingId, targetId)))
-      .limit(1),
-    db
       .select({
-        status: userFriendships.status,
-        requesterId: userFriendships.requesterId,
+        followerId: userFollows.followerId,
+        followingId: userFollows.followingId,
+        status: userFollows.status,
       })
-      .from(userFriendships)
+      .from(userFollows)
       .where(
         or(
-          and(eq(userFriendships.requesterId, viewerId), eq(userFriendships.addresseeId, targetId)),
-          and(eq(userFriendships.requesterId, targetId), eq(userFriendships.addresseeId, viewerId)),
+          and(eq(userFollows.followerId, viewerId), eq(userFollows.followingId, targetId)),
+          and(eq(userFollows.followerId, targetId), eq(userFollows.followingId, viewerId)),
         ),
-      )
-      .limit(1),
+      ),
     getMutedUserIds(db, viewerId),
   ]);
 
-  const followStatus = followRows[0]?.status;
-  const friendRow = friendRows[0];
-  const friendStatus = friendRow?.status;
-  const friendRequestDirection =
-    friendStatus === "pending"
-      ? friendRow?.requesterId === viewerId
-        ? "outgoing"
-        : "incoming"
-      : null;
+  let outgoingStatus: string | undefined;
+  let incomingStatus: string | undefined;
+  for (const row of followRows) {
+    if (row.followerId === viewerId && row.followingId === targetId) {
+      outgoingStatus = row.status;
+    } else if (row.followerId === targetId && row.followingId === viewerId) {
+      incomingStatus = row.status;
+    }
+  }
+
+  const isFollowing = outgoingStatus === "accepted";
+  const isFollowedBy = incomingStatus === "accepted";
 
   return {
     isSelf: false,
     isBlocked: blocked,
-    isFollowing: followStatus === "accepted",
-    followPending: followStatus === "pending",
-    isFriend: friendStatus === "accepted",
-    friendRequestPending: friendStatus === "pending",
-    friendRequestDirection,
+    isFollowing,
+    isFollowedBy,
+    followPending: outgoingStatus === "pending",
+    isFriend: isFollowing && isFollowedBy,
+    friendRequestPending: false,
+    friendRequestDirection: null,
     isMuted: mutedSet.has(targetId),
   };
 }
@@ -180,8 +206,8 @@ export interface BatchedRelationAndPrivacy {
 }
 
 /**
- * Loads block/follow/friendship/mute relations and privacy settings for a set of target
- * user IDs in a constant number of `inArray` queries instead of N+1 per row (#219).
+ * Loads block/follow/mute relations and privacy settings for a set of target
+ * user IDs in a constant number of `inArray` queries instead of N+1 per row (#219, #312).
  */
 export async function batchRelationAndPrivacy(
   db: OryvenDatabase,
@@ -198,6 +224,7 @@ export async function batchRelationAndPrivacy(
               isSelf: true,
               isBlocked: false,
               isFollowing: false,
+              isFollowedBy: false,
               followPending: false,
               isFriend: false,
               friendRequestPending: false,
@@ -208,6 +235,7 @@ export async function batchRelationAndPrivacy(
               isSelf: false,
               isBlocked: false,
               isFollowing: false,
+              isFollowedBy: false,
               followPending: false,
               isFriend: false,
               friendRequestPending: false,
@@ -218,55 +246,55 @@ export async function batchRelationAndPrivacy(
     };
   }
 
-  const [blockRows, followRows, friendRows, mutedRows, privacyRows] = await Promise.all([
-    db
-      .select({
-        blockerId: userBlocks.blockerId,
-        blockedId: userBlocks.blockedId,
-      })
-      .from(userBlocks)
-      .where(
-        or(
-          and(eq(userBlocks.blockerId, viewerId), inArray(userBlocks.blockedId, uniqueTargets)),
-          and(inArray(userBlocks.blockerId, uniqueTargets), eq(userBlocks.blockedId, viewerId)),
-        ),
-      ),
-    db
-      .select({
-        followingId: userFollows.followingId,
-        status: userFollows.status,
-      })
-      .from(userFollows)
-      .where(
-        and(eq(userFollows.followerId, viewerId), inArray(userFollows.followingId, uniqueTargets)),
-      ),
-    db
-      .select({
-        requesterId: userFriendships.requesterId,
-        addresseeId: userFriendships.addresseeId,
-        status: userFriendships.status,
-      })
-      .from(userFriendships)
-      .where(
-        or(
-          and(
-            eq(userFriendships.requesterId, viewerId),
-            inArray(userFriendships.addresseeId, uniqueTargets),
-          ),
-          and(
-            inArray(userFriendships.requesterId, uniqueTargets),
-            eq(userFriendships.addresseeId, viewerId),
+  const [blockRows, outgoingFollowRows, incomingFollowRows, mutedRows, privacyRows] =
+    await Promise.all([
+      db
+        .select({
+          blockerId: userBlocks.blockerId,
+          blockedId: userBlocks.blockedId,
+        })
+        .from(userBlocks)
+        .where(
+          or(
+            and(eq(userBlocks.blockerId, viewerId), inArray(userBlocks.blockedId, uniqueTargets)),
+            and(inArray(userBlocks.blockerId, uniqueTargets), eq(userBlocks.blockedId, viewerId)),
           ),
         ),
+      db
+        .select({
+          followingId: userFollows.followingId,
+          status: userFollows.status,
+        })
+        .from(userFollows)
+        .where(
+          and(
+            eq(userFollows.followerId, viewerId),
+            inArray(userFollows.followingId, uniqueTargets),
+          ),
+        ),
+      db
+        .select({
+          followerId: userFollows.followerId,
+          status: userFollows.status,
+        })
+        .from(userFollows)
+        .where(
+          and(
+            inArray(userFollows.followerId, uniqueTargets),
+            eq(userFollows.followingId, viewerId),
+          ),
+        ),
+      withUserContext(db, viewerId, async (tx) =>
+        tx
+          .select({ mutedId: userMutes.mutedId })
+          .from(userMutes)
+          .where(and(eq(userMutes.muterId, viewerId), inArray(userMutes.mutedId, uniqueTargets))),
       ),
-    withUserContext(db, viewerId, async (tx) =>
-      tx
-        .select({ mutedId: userMutes.mutedId })
-        .from(userMutes)
-        .where(and(eq(userMutes.muterId, viewerId), inArray(userMutes.mutedId, uniqueTargets))),
-    ),
-    db.select().from(userPrivacySettings).where(inArray(userPrivacySettings.userId, uniqueTargets)),
-  ]);
+      db
+        .select()
+        .from(userPrivacySettings)
+        .where(inArray(userPrivacySettings.userId, uniqueTargets)),
+    ]);
 
   const blockedSet = new Set<string>();
   for (const row of blockRows) {
@@ -274,29 +302,14 @@ export async function batchRelationAndPrivacy(
     if (row.blockedId === viewerId) blockedSet.add(row.blockerId);
   }
 
-  const followStatusMap = new Map<string, string>();
-  for (const row of followRows) {
-    followStatusMap.set(row.followingId, row.status);
+  const outgoingStatusMap = new Map<string, string>();
+  for (const row of outgoingFollowRows) {
+    outgoingStatusMap.set(row.followingId, row.status);
   }
 
-  const friendInfoMap = new Map<
-    string,
-    { status: string; direction: "incoming" | "outgoing" | null }
-  >();
-  for (const row of friendRows) {
-    const otherId = row.requesterId === viewerId ? row.addresseeId : row.requesterId;
-    const prev = friendInfoMap.get(otherId);
-    if (prev?.status !== "accepted") {
-      friendInfoMap.set(otherId, {
-        status: row.status,
-        direction:
-          row.status === "pending"
-            ? row.requesterId === viewerId
-              ? "outgoing"
-              : "incoming"
-            : null,
-      });
-    }
+  const incomingStatusMap = new Map<string, string>();
+  for (const row of incomingFollowRows) {
+    incomingStatusMap.set(row.followerId, row.status);
   }
 
   const mutedSet = new Set(mutedRows.map((r) => r.mutedId));
@@ -322,6 +335,7 @@ export async function batchRelationAndPrivacy(
           isSelf: true,
           isBlocked: false,
           isFollowing: false,
+          isFollowedBy: false,
           followPending: false,
           isFriend: false,
           friendRequestPending: false,
@@ -329,16 +343,19 @@ export async function batchRelationAndPrivacy(
           isMuted: false,
         };
       }
-      const followStatus = followStatusMap.get(targetId);
-      const friendInfo = friendInfoMap.get(targetId);
+      const outStatus = outgoingStatusMap.get(targetId);
+      const inStatus = incomingStatusMap.get(targetId);
+      const isFollowing = outStatus === "accepted";
+      const isFollowedBy = inStatus === "accepted";
       return {
         isSelf: false,
         isBlocked: blockedSet.has(targetId),
-        isFollowing: followStatus === "accepted",
-        followPending: followStatus === "pending",
-        isFriend: friendInfo?.status === "accepted",
-        friendRequestPending: friendInfo?.status === "pending",
-        friendRequestDirection: friendInfo?.direction ?? null,
+        isFollowing,
+        isFollowedBy,
+        followPending: outStatus === "pending",
+        isFriend: isFollowing && isFollowedBy,
+        friendRequestPending: false,
+        friendRequestDirection: null,
         isMuted: mutedSet.has(targetId),
       };
     },

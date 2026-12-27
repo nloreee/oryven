@@ -1,4 +1,4 @@
-import { Button, Dialog } from "@oryven/ui";
+import { Button, Dialog, RangeSlider } from "@oryven/ui";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18nContext.tsx";
@@ -176,15 +176,13 @@ export function AvatarCropDialog({
 
         <div className="flex w-full max-w-[260px] items-center gap-2.5">
           <ZoomOut className="h-4 w-4 shrink-0 text-ink-muted" />
-          <input
-            type="range"
+          <RangeSlider
             min={1}
             max={3}
             step={0.05}
             value={zoom}
             aria-label={t("settings.avatarZoomLabel")}
-            onChange={(e) => handleZoomChange(Number(e.target.value))}
-            className="h-1.5 flex-1 cursor-pointer accent-accent"
+            onChange={handleZoomChange}
           />
           <ZoomIn className="h-4 w-4 shrink-0 text-ink-muted" />
         </div>

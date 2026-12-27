@@ -8,6 +8,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Checkbox,
   Input,
   useToast,
 } from "@oryven/ui";
@@ -138,15 +139,14 @@ export function OnboardingPage() {
 
               <label
                 htmlFor="accept-terms"
-                className="flex items-start gap-2.5 text-sm text-ink-secondary"
+                className="flex cursor-pointer items-start gap-2.5 text-sm text-ink-secondary"
               >
-                <input
+                <Checkbox
                   id="accept-terms"
-                  type="checkbox"
                   required
                   checked={termsAccepted}
                   onChange={(e) => setTermsAccepted(e.target.checked)}
-                  className="mt-1 accent-accent"
+                  className="mt-0.5"
                 />
                 <span>
                   {t("legal.acceptTermsPrefix")}{" "}

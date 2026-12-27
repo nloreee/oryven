@@ -1,11 +1,12 @@
 import { Avatar, Button } from "@oryven/ui";
-import { Bell, CheckCheck, X } from "lucide-react";
+import { Bell, BellRing, CheckCheck, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../../hooks/useActiveReminders.ts";
 import { useI18n } from "../../i18n/I18nContext.tsx";
 import { useRealtimeRefresh } from "../../realtime/RealtimeContext.tsx";
 
@@ -31,27 +32,54 @@ interface NotificationBellProps {
   onNavigate?: () => void;
 }
 
+let unreadCountCache: { count: number; loadedAt: number } | null = null;
+let unreadCountInFlight: Promise<number | null> | null = null;
+const UNREAD_COUNT_TTL_MS = 10_000;
+
+async function fetchSharedUnreadCount(force = false): Promise<number | null> {
+  if (!force && unreadCountCache && Date.now() - unreadCountCache.loadedAt < UNREAD_COUNT_TTL_MS) {
+    return unreadCountCache.count;
+  }
+  if (unreadCountInFlight) {
+    return unreadCountInFlight;
+  }
+  unreadCountInFlight = (async () => {
+    try {
+      const res = await fetch("/api/v1/notifications/unread-count", { credentials: "include" });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { unreadCount?: number };
+      const count = Number(data.unreadCount ?? 0);
+      unreadCountCache = { count, loadedAt: Date.now() };
+      return count;
+    } catch {
+      return null;
+    } finally {
+      unreadCountInFlight = null;
+    }
+  })();
+  return unreadCountInFlight;
+}
+
 export function NotificationBell({ variant = "default", onNavigate }: NotificationBellProps) {
   const { user } = useAuth();
   const { t, formatDate } = useI18n();
+  const { count: activeRemindersCount } = useActiveReminders(Boolean(user));
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [items, setItems] = useState<InboxNotification[]>([]);
   const [loading, setLoading] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const fetchUnread = useCallback(async () => {
-    if (!user) return;
-    try {
-      const res = await fetch("/api/v1/notifications/unread-count", { credentials: "include" });
-      if (res.ok) {
-        const data = (await res.json()) as { unreadCount?: number };
-        setUnreadCount(Number(data.unreadCount ?? 0));
+  const fetchUnread = useCallback(
+    async (force = false) => {
+      if (!user) return;
+      const count = await fetchSharedUnreadCount(force);
+      if (count !== null) {
+        setUnreadCount(count);
       }
-    } catch {
-      // Non-fatal
-    }
-  }, [user]);
+    },
+    [user],
+  );
 
   const fetchInbox = useCallback(async () => {
     if (!user) return;
@@ -82,7 +110,7 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
   useRealtimeRefresh(
     ["notifications"],
     useCallback(() => {
-      void fetchUnread();
+      void fetchUnread(true);
       if (open) {
         void fetchInbox();
       }
@@ -289,6 +317,26 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
             );
           })
         )}
+      </div>
+      <div className="border-t border-ink/[0.08] px-3.5 py-2">
+        <Link
+          to="/calendar"
+          onClick={() => {
+            setOpen(false);
+            onNavigate?.();
+          }}
+          className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink"
+        >
+          <span className="inline-flex items-center gap-2">
+            <BellRing className="h-3.5 w-3.5 text-accent" />
+            {t("reminders.quickAccessLink")}
+          </span>
+          {activeRemindersCount > 0 && (
+            <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-accent/18 px-1.5 py-0.5 text-[10px] font-semibold text-accent-hover tabular-nums">
+              {activeRemindersCount}
+            </span>
+          )}
+        </Link>
       </div>
     </>
   );

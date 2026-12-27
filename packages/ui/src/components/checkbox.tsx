@@ -39,13 +39,13 @@ export function Checkbox({
         ref={(el) => {
           if (el) el.indeterminate = indeterminate;
         }}
-        className="peer sr-only"
+        className="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
         {...props}
       />
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex items-center justify-center border transition-[background-color,border-color,box-shadow,transform] duration-150",
+          "pointer-events-none inline-flex items-center justify-center border transition-[background-color,border-color,box-shadow,transform] duration-150",
           boxSize,
           "peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-canvas",
           isChecked || indeterminate

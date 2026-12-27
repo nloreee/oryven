@@ -31,7 +31,7 @@ export const userPrivacySettings = pgTable("user_privacy_settings", {
   reviewsVisibility: varchar("reviews_visibility", { length: 24 }).default("community").notNull(),
   listsVisibility: varchar("lists_visibility", { length: 24 }).default("friends").notNull(),
   requireFollowApproval: boolean("require_follow_approval").default(false).notNull(),
-  autoPublishActivity: boolean("auto_publish_activity").default(false).notNull(),
+  autoPublishActivity: boolean("auto_publish_activity").default(true).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

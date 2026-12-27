@@ -52,7 +52,7 @@ export const apiEnvSchema = baseEnvSchema.extend({
     .union([z.literal(""), z.string().trim().email()])
     .optional()
     .transform((value) => (value ? value : undefined)),
-  APP_VERSION: z.string().min(1).default("1.2.0"),
+  APP_VERSION: z.string().min(1).default("1.2.1"),
   PUBLIC_REGISTRATION_ENABLED: booleanStringSchema.prefault("false"),
   OIDC_ISSUER_URL: optionalUrlSchema,
   OIDC_CLIENT_ID: optionalNonEmptyStringSchema,
@@ -76,6 +76,7 @@ export const apiEnvSchema = baseEnvSchema.extend({
   TMDB_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30_000).default(8000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
+  RATE_LIMIT_READ_MAX: z.coerce.number().int().min(1).default(600),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   GITHUB_OAUTH_CLIENT_ID: optionalNonEmptyStringSchema,
   GITHUB_OAUTH_CLIENT_SECRET: optionalNonEmptyStringSchema,

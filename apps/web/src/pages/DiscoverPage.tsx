@@ -21,6 +21,8 @@ import {
 import {
   AlertCircle,
   ArrowRight,
+  Bell,
+  BellRing,
   Bookmark,
   CheckCircle2,
   Compass,
@@ -39,7 +41,9 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { MediaCard } from "../components/media/MediaCard.tsx";
 import { MediaPoster } from "../components/media/MediaPoster.tsx";
+import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { formatReleaseYear } from "../lib/media.ts";
@@ -83,6 +87,13 @@ function parseMediaType(raw: string | null): DiscoverTabFilter {
 export function DiscoverPage() {
   const { markSessionExpired } = useAuth();
   const { t, formatNumber, formatApiError } = useI18n();
+  const { hasReminderForMedia } = useActiveReminders();
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string | null;
+    mediaType: "movie" | "tv_show";
+    title: string;
+    ensureLocalMediaItemId?: () => Promise<string>;
+  } | null>(null);
   const { notify } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -609,6 +620,44 @@ export function DiscoverPage() {
                       onSelect: () => navigate(targetHref),
                     },
                     {
+                      id: "reminder",
+                      label: hasReminderForMedia(item.localMediaItemId)
+                        ? t("reminders.editReminderMenu")
+                        : t("reminders.setReminderMenu"),
+                      icon: hasReminderForMedia(item.localMediaItemId) ? (
+                        <BellRing className="h-3.5 w-3.5 text-accent" />
+                      ) : (
+                        <Bell className="h-3.5 w-3.5" />
+                      ),
+                      onSelect: () =>
+                        setReminderTarget({
+                          mediaItemId: item.localMediaItemId ?? null,
+                          mediaType: item.mediaType === "tv_show" ? "tv_show" : "movie",
+                          title: item.title,
+                          ensureLocalMediaItemId: async () => {
+                            const imported =
+                              item.mediaType === "tv_show"
+                                ? await apiClient.importTmdbTvShow(item.tmdbId)
+                                : await apiClient.importTmdbMovie(item.tmdbId);
+                            const id = imported.item.id;
+                            setResults((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    items: prev.items.map((entry) =>
+                                      entry.mediaType === item.mediaType &&
+                                      entry.tmdbId === item.tmdbId
+                                        ? { ...entry, localMediaItemId: id }
+                                        : entry,
+                                    ),
+                                  }
+                                : prev,
+                            );
+                            return id;
+                          },
+                        }),
+                    },
+                    {
                       id: "watchlist",
                       label: t("discover.addToWatchlist"),
                       icon: <Bookmark className="h-3.5 w-3.5" />,
@@ -813,6 +862,17 @@ export function DiscoverPage() {
           ? (animeResults?.attribution ?? "Anime metadata powered by AniList.")
           : (results?.attribution ?? TMDB_ATTRIBUTION_TEXT)}
       </footer>
+
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
+          ensureLocalMediaItemId={reminderTarget.ensureLocalMediaItemId}
+        />
+      )}
     </div>
   );
 }
