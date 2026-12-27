@@ -22,6 +22,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Bell,
+  BellRing,
   Bookmark,
   Clock,
   Film,
@@ -49,6 +50,7 @@ import {
   PluginMediaDetailSections,
 } from "../components/plugins/PluginMediaDetailSections.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
@@ -93,6 +95,9 @@ export function MovieDetailPage() {
   const [collectionDialogOpen, setCollectionDialogOpen] = useState(false);
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
   const [deletingActivityId, setDeletingActivityId] = useState<string | null>(null);
+  const resolvedMediaItemId = detail?.item.id ?? mediaItemId ?? null;
+  const { hasReminderForMedia } = useActiveReminders(Boolean(resolvedMediaItemId));
+  const hasActiveReminder = hasReminderForMedia(resolvedMediaItemId);
 
   const syncFormFromDetail = useCallback((loaded: MovieDetailResponse) => {
     if (loaded.libraryEntry) {
@@ -614,9 +619,21 @@ export function MovieDetailPage() {
               <FolderPlus className="h-4 w-4" />
               {t("detail.addToCollection")}
             </Button>
-            <Button variant="secondary" onClick={() => setReminderModalOpen(true)}>
-              <Bell className="h-4 w-4" />
-              {t("reminders.setReminderBtn")}
+            <Button
+              variant={hasActiveReminder ? "subtle" : "secondary"}
+              className={
+                hasActiveReminder
+                  ? "border-accent/40 bg-accent/15 text-accent-hover hover:bg-accent/20"
+                  : undefined
+              }
+              onClick={() => setReminderModalOpen(true)}
+            >
+              {hasActiveReminder ? (
+                <BellRing className="h-4 w-4 text-accent" />
+              ) : (
+                <Bell className="h-4 w-4" />
+              )}
+              {hasActiveReminder ? t("reminders.activeReminderBtn") : t("reminders.setReminderBtn")}
             </Button>
             <PluginMediaDetailActions
               mediaType="movie"

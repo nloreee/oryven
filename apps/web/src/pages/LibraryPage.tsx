@@ -28,6 +28,8 @@ import {
 } from "@oryven/ui";
 import {
   AlertCircle,
+  Bell,
+  BellRing,
   Bookmark,
   Check,
   CheckCircle2,
@@ -56,7 +58,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { MediaCard } from "../components/media/MediaCard.tsx";
 import { QuickAddModal } from "../components/media/QuickAddModal.tsx";
+import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import {
@@ -142,6 +146,12 @@ export function LibraryPage() {
   });
   const [pendingRemoveEntry, setPendingRemoveEntry] = useState<LibraryEntry | null>(null);
   const [confirmBatchRemoveOpen, setConfirmBatchRemoveOpen] = useState(false);
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string;
+    mediaType: "movie" | "tv_show";
+    title: string;
+  } | null>(null);
+  const { hasReminderForMedia } = useActiveReminders();
   const fetchSeqRef = useRef(0);
 
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -497,12 +507,30 @@ export function LibraryPage() {
   const buildItemContextActions = (entry: LibraryEntry): ContextMenuAction[] => {
     const media = entry.mediaItem;
     const href = mediaDetailPath(entry.mediaItemId, media?.mediaType);
+    const hasReminder = hasReminderForMedia(entry.mediaItemId);
+    const reminderMediaType: "movie" | "tv_show" =
+      media?.mediaType === "tv_show" ? "tv_show" : "movie";
     return [
       {
         id: "open",
         label: t("common.openDetails"),
         icon: <ExternalLink className="h-3.5 w-3.5" />,
         onSelect: () => navigate(href),
+      },
+      {
+        id: "reminder",
+        label: hasReminder ? t("reminders.editReminderMenu") : t("reminders.setReminderMenu"),
+        icon: hasReminder ? (
+          <BellRing className="h-3.5 w-3.5 text-accent" />
+        ) : (
+          <Bell className="h-3.5 w-3.5" />
+        ),
+        onSelect: () =>
+          setReminderTarget({
+            mediaItemId: entry.mediaItemId,
+            mediaType: reminderMediaType,
+            title: media?.title ?? t("common.untitled"),
+          }),
       },
       {
         id: "complete",
@@ -1085,6 +1113,16 @@ export function LibraryPage() {
                 items={buildItemContextActions(entry)}
               >
                 <div className="relative">
+                  {hasReminderForMedia(entry.mediaItemId) && (
+                    <span
+                      role="img"
+                      title={t("reminders.activeReminderBadge")}
+                      aria-label={t("reminders.activeReminderBadge")}
+                      className="pointer-events-none absolute top-2 right-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border border-accent/40 bg-canvas/85 text-accent shadow-sm backdrop-blur-sm"
+                    >
+                      <BellRing className="h-3.5 w-3.5" />
+                    </span>
+                  )}
                   {selectMode && (
                     <button
                       type="button"
@@ -1188,6 +1226,12 @@ export function LibraryPage() {
                           {entry.inWatchlist && (
                             <Badge variant="info">{t("common.watchlist")}</Badge>
                           )}
+                          {hasReminderForMedia(entry.mediaItemId) && (
+                            <Badge variant="accent">
+                              <BellRing className="h-3 w-3" />
+                              {t("reminders.activeReminderBadge")}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1247,8 +1291,17 @@ export function LibraryPage() {
                         cancelLabel={t("common.cancel")}
                         items={buildItemContextActions(entry)}
                       >
-                        <Link to={href} className="hover:text-accent-hover">
-                          {title}
+                        <Link
+                          to={href}
+                          className="inline-flex items-center gap-1.5 hover:text-accent-hover"
+                        >
+                          <span>{title}</span>
+                          {hasReminderForMedia(entry.mediaItemId) && (
+                            <BellRing
+                              className="h-3.5 w-3.5 shrink-0 text-accent"
+                              aria-label={t("reminders.activeReminderBadge")}
+                            />
+                          )}
                         </Link>
                       </ContextMenu>
                     </td>
@@ -1329,6 +1382,16 @@ export function LibraryPage() {
         cancelLabel={t("common.cancel")}
         busy={batchBusy}
       />
+
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
+        />
+      )}
     </div>
   );
 }
