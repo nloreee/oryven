@@ -278,7 +278,7 @@ describe("Milestone 5 — Community, Privacy, Strict Reciprocal Block, Polls & M
     const alice = await loginAs(app, "m5_alice", "alice_m5", setupToken);
     const bob = await loginAs(app, "m5_bob", "bob_m5");
 
-    // 1. Default privacy (#36): profile/activity/reviews=community, library=followers, lists=friends, autoPublishActivity=false
+    // 1. Default privacy (#36, #310): profile/activity/reviews=community, library=followers, lists=friends, autoPublishActivity=true
     const privRes = await app.request("/api/v1/community/privacy", {
       headers: { cookie: `oryven_session=${bob.cookie}` },
     });
@@ -295,7 +295,7 @@ describe("Milestone 5 — Community, Privacy, Strict Reciprocal Block, Polls & M
     expect(priv.activityVisibility).toBe("community");
     expect(priv.reviewsVisibility).toBe("community");
     expect(priv.listsVisibility).toBe("friends");
-    expect(priv.autoPublishActivity).toBe(false);
+    expect(priv.autoPublishActivity).toBe(true);
 
     // 2. Bob enables community reviews + follow approval (PD-030), publishes review + poll
     await app.request("/api/v1/community/privacy", {
@@ -437,21 +437,69 @@ describe("Milestone 5 — Community, Privacy, Strict Reciprocal Block, Polls & M
     };
     expect(bobProfileBeforeBlock.collections.some((col) => col.id === friendsColId)).toBe(false);
 
-    const friendRequest = await app.request(`/api/v1/community/users/${bob.userId}/friend`, {
+    // #312: Mutual follow creates friendship automatically (no separate friend request flow)
+    // Bob currently has requireFollowApproval=true; Alice already sent a follow request above.
+    // Accept Alice's follow request -> unidirectional follow (not yet friends)
+    const acceptAliceFollow = await app.request(
+      `/api/v1/community/follows/${initialFollow.id}/accept`,
+      {
+        method: "POST",
+        headers: hdrs(bob.cookie, false),
+      },
+    );
+    expect(acceptAliceFollow.status).toBe(200);
+    expect(((await acceptAliceFollow.json()) as { isFriend: boolean }).isFriend).toBe(false);
+
+    // Bob follows Alice back -> mutual follow automatically forms friendship!
+    const bobFollowsAlice = await app.request(`/api/v1/community/users/${alice.userId}/follow`, {
       method: "POST",
-      headers: hdrs(alice.cookie),
+      headers: hdrs(bob.cookie, false),
     });
-    expect(friendRequest.status).toBe(200);
-    const friendAccept = await app.request(`/api/v1/community/users/${alice.userId}/friend`, {
+    expect(bobFollowsAlice.status).toBe(200);
+    const bobFollowJson = (await bobFollowsAlice.json()) as { status: string; isFriend: boolean };
+    expect(bobFollowJson.status).toBe("accepted");
+    expect(bobFollowJson.isFriend).toBe(true);
+
+    // Friends-only collection is now visible to Alice
+    const aliceViewsBobAsFriend = await app.request("/api/v1/community/profiles/bob_m5", {
+      headers: { cookie: `oryven_session=${alice.cookie}` },
+    });
+    expect(aliceViewsBobAsFriend.status).toBe(200);
+    const bobProfileAsFriend = (await aliceViewsBobAsFriend.json()) as {
+      member: { isFollowing: boolean; isFollowedBy: boolean; isFriend: boolean };
+      collections: Array<{ id: string }>;
+    };
+    expect(bobProfileAsFriend.member.isFollowing).toBe(true);
+    expect(bobProfileAsFriend.member.isFollowedBy).toBe(true);
+    expect(bobProfileAsFriend.member.isFriend).toBe(true);
+    expect(bobProfileAsFriend.collections.some((col) => col.id === friendsColId)).toBe(true);
+
+    // #310: Watching a movie automatically publishes an activity item into the Community feed
+    const logWatchRes = await app.request("/api/v1/activity", {
       method: "POST",
       headers: hdrs(bob.cookie),
+      body: JSON.stringify({
+        mediaItemId: movieId,
+        watchedAt: new Date().toISOString(),
+      }),
     });
-    expect(((await friendAccept.json()) as { status: string }).status).toBe("accepted");
-    const repeatedFriend = await app.request(`/api/v1/community/users/${bob.userId}/friend`, {
-      method: "POST",
-      headers: hdrs(alice.cookie),
-    });
-    expect(((await repeatedFriend.json()) as { status: string }).status).toBe("accepted");
+    expect(logWatchRes.status).toBe(201);
+
+    const feedAfterWatchRes = await app.request(
+      "/api/v1/community/feed?mode=chronological&scope=friends&kind=activity",
+      {
+        headers: { cookie: `oryven_session=${alice.cookie}` },
+      },
+    );
+    expect(feedAfterWatchRes.status).toBe(200);
+    const feedAfterWatch = (await feedAfterWatchRes.json()) as {
+      items: Array<{ kind: string; mediaItem: { id: string } | null }>;
+    };
+    expect(
+      feedAfterWatch.items.some(
+        (item) => item.kind === "activity" && item.mediaItem?.id === movieId,
+      ),
+    ).toBe(true);
 
     // - shared private collection collaboration is severed when owner blocks collaborator
     const sharedColRes = await app.request("/api/v1/collections", {
@@ -550,24 +598,50 @@ describe("Milestone 5 — Community, Privacy, Strict Reciprocal Block, Polls & M
     });
     expect(privateFollowRes.status).toBe(403);
 
-    // #217: simultaneous cross friend requests resolve to one accepted friendship row
-    const [reqAB, reqBA] = await Promise.all([
-      app.request(`/api/v1/community/users/${bob.userId}/friend`, {
-        method: "POST",
-        headers: hdrs(alice.cookie, false),
-      }),
-      app.request(`/api/v1/community/users/${alice.userId}/friend`, {
-        method: "POST",
-        headers: hdrs(bob.cookie, false),
-      }),
-    ]);
-    expect(reqAB.status).toBe(200);
-    expect(reqBA.status).toBe(200);
-    const friendshipRows = await withSystemBypassRls(ownerConn.db, (tx) =>
-      tx.select().from(userFriendships),
-    );
-    expect(friendshipRows).toHaveLength(1);
-    expect(friendshipRows[0]?.status).toBe("accepted");
+    // #312: Unifying follow/friendship: unfollowing removes friendship without deleting the reverse follow
+    await app.request("/api/v1/community/privacy", {
+      method: "PATCH",
+      headers: hdrs(bob.cookie),
+      body: JSON.stringify({ profileVisibility: "community", requireFollowApproval: false }),
+    });
+    const followAB = await app.request(`/api/v1/community/users/${bob.userId}/follow`, {
+      method: "POST",
+      headers: hdrs(alice.cookie, false),
+    });
+    expect(followAB.status).toBe(200);
+    expect(((await followAB.json()) as { isFriend: boolean }).isFriend).toBe(false);
+
+    const followBA = await app.request(`/api/v1/community/users/${alice.userId}/follow`, {
+      method: "POST",
+      headers: hdrs(bob.cookie, false),
+    });
+    expect(followBA.status).toBe(200);
+    expect(((await followBA.json()) as { isFriend: boolean }).isFriend).toBe(true);
+
+    // Unfollow from Alice -> friendship ends, but Bob still follows Alice (isFollowedBy remains true)
+    const unfollowAB = await app.request(`/api/v1/community/users/${bob.userId}/follow`, {
+      method: "DELETE",
+      headers: hdrs(alice.cookie, false),
+    });
+    expect(unfollowAB.status).toBe(204);
+
+    const aliceViewsBobAfterUnfollow = await app.request("/api/v1/community/profiles/bob_reg", {
+      headers: { cookie: `oryven_session=${alice.cookie}` },
+    });
+    const relAfterUnfollow = (
+      (await aliceViewsBobAfterUnfollow.json()) as {
+        member: { isFollowing: boolean; isFollowedBy: boolean; isFriend: boolean };
+      }
+    ).member;
+    expect(relAfterUnfollow.isFollowing).toBe(false);
+    expect(relAfterUnfollow.isFollowedBy).toBe(true);
+    expect(relAfterUnfollow.isFriend).toBe(false);
+
+    // Re-follow so Bob appears in Alice's following feed below
+    await app.request(`/api/v1/community/users/${bob.userId}/follow`, {
+      method: "POST",
+      headers: hdrs(alice.cookie, false),
+    });
 
     // #223: following feed filters by allowed authors before limit(30)
     const [media] = await withSystemBypassRls(ownerConn.db, (tx) =>

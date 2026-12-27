@@ -68,9 +68,10 @@ export const communityMemberSummarySchema = z.object({
   role: userRoleSchema.optional(),
   bio: z.string().nullable(),
   isFollowing: z.boolean(),
+  isFollowedBy: z.boolean().default(false),
   followPending: z.boolean(),
   isFriend: z.boolean(),
-  friendRequestPending: z.boolean(),
+  friendRequestPending: z.boolean().default(false),
   friendRequestDirection: z.enum(["incoming", "outgoing"]).nullable().optional(),
   isMuted: z.boolean(),
 });
@@ -270,9 +271,22 @@ export const pollDetailSchema = z.object({
 });
 export type PollDetail = z.infer<typeof pollDetailSchema>;
 
+export const communityFeedKindFilterSchema = z.enum([
+  "all",
+  "activity",
+  "review",
+  "library",
+  "collection",
+]);
+export type CommunityFeedKindFilter = z.infer<typeof communityFeedKindFilterSchema>;
+
+export const communityFeedScopeSchema = z.enum(["following", "discover", "friends"]);
+export type CommunityFeedScope = z.infer<typeof communityFeedScopeSchema>;
+
 export const communityFeedItemSchema = z.object({
   id: z.string(),
-  kind: z.enum(["review", "poll", "collection", "activity"]),
+  kind: z.enum(["review", "poll", "collection", "activity", "library"]),
+  actionType: z.string().nullable().optional(),
   createdAt: z.string(),
   rankReason: z.string().nullable(),
   author: z.object({
@@ -291,16 +305,29 @@ export const communityFeedItemSchema = z.object({
       posterUrl: z.string().nullable(),
     })
     .nullable(),
+  episode: z
+    .object({
+      seasonNumber: z.number().int().nonnegative(),
+      episodeNumber: z.number().int().nonnegative(),
+      name: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   rating: z.number().nullable(),
+  containsSpoilers: z.boolean().optional(),
+  collectionItemCount: z.number().int().nonnegative().nullable().optional(),
   targetId: z.string().uuid(),
   reactionCount: z.number().int().nonnegative(),
   commentCount: z.number().int().nonnegative(),
+  myReactions: z.array(reactionTypeSchema).optional(),
 });
 export type CommunityFeedItem = z.infer<typeof communityFeedItemSchema>;
 
 export const communityFeedResponseSchema = z.object({
   mode: z.enum(["chronological", "ranked"]),
-  scope: z.enum(["following", "discover"]),
+  scope: communityFeedScopeSchema,
+  kind: communityFeedKindFilterSchema.optional(),
+  hasMore: z.boolean().default(false),
   items: z.array(communityFeedItemSchema),
 });
 export type CommunityFeedResponse = z.infer<typeof communityFeedResponseSchema>;

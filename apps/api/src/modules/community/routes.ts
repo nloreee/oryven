@@ -13,6 +13,7 @@ import {
   reviews,
   socialComments,
   socialReactions,
+  tvEpisodes,
   userBlocks,
   userFollows,
   userFriendships,
@@ -26,7 +27,9 @@ import {
 import {
   apiErrorSchema,
   type CommunityFeedItem,
+  communityFeedKindFilterSchema,
   communityFeedResponseSchema,
+  communityFeedScopeSchema,
   communityMemberSummarySchema,
   communityProfileResponseSchema,
   createCommentSchema,
@@ -51,6 +54,7 @@ import {
   canViewSection,
   getBlockedUserIds,
   getMutedUserIds,
+  getMutualFriendIds,
   getPrivacySettings,
   getRelationContext,
   isBlockedBetween,
@@ -402,10 +406,11 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
         role: row.user.role,
         bio: canSeeProfile ? (row.privacy?.bio ?? null) : null,
         isFollowing: relation.isFollowing,
+        isFollowedBy: relation.isFollowedBy,
         followPending: relation.followPending,
         isFriend: relation.isFriend,
-        friendRequestPending: relation.friendRequestPending,
-        friendRequestDirection: relation.friendRequestDirection,
+        friendRequestPending: false,
+        friendRequestDirection: null,
         isMuted: relation.isMuted,
       });
     }
@@ -501,18 +506,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
         .select({ id: userFollows.id })
         .from(userFollows)
         .where(and(eq(userFollows.followerId, target.id), eq(userFollows.status, "accepted"))),
-      deps.db
-        .select({ id: userFriendships.id })
-        .from(userFriendships)
-        .where(
-          and(
-            eq(userFriendships.status, "accepted"),
-            or(
-              eq(userFriendships.requesterId, target.id),
-              eq(userFriendships.addresseeId, target.id),
-            ),
-          ),
-        ),
+      getMutualFriendIds(deps.db, target.id),
       canSeeReviews
         ? deps.db
             .select({
@@ -625,15 +619,17 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
           role: target.role,
           bio: canSeeProfile ? privacy.bio : null,
           isFollowing: relation.isFollowing,
+          isFollowedBy: relation.isFollowedBy,
           followPending: relation.followPending,
           isFriend: relation.isFriend,
-          friendRequestPending: relation.friendRequestPending,
+          friendRequestPending: false,
+          friendRequestDirection: null,
           isMuted: relation.isMuted,
         },
         stats: {
           followersCount: followersRows.length,
           followingCount: followingRows.length,
-          friendsCount: friendsRows.length,
+          friendsCount: friendsRows.size,
           reviewsCount: canSeeReviews ? visibleReviews.length : 0,
           libraryCount: Number(libraryCountRow[0]?.value ?? 0),
           watchesCount: Number(watchesCountRow[0]?.value ?? 0),
@@ -723,17 +719,32 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
       })
       .returning();
     const finalStatus = row?.status ?? status;
+    let isFriend = false;
+    if (finalStatus === "accepted") {
+      const [reverse] = await deps.db
+        .select({ id: userFollows.id })
+        .from(userFollows)
+        .where(
+          and(
+            eq(userFollows.followerId, targetId),
+            eq(userFollows.followingId, auth.user.id),
+            eq(userFollows.status, "accepted"),
+          ),
+        )
+        .limit(1);
+      isFriend = Boolean(reverse);
+    }
     void createUserNotification(deps.db, {
       userId: targetId,
       actorId: auth.user.id,
-      type: finalStatus === "pending" ? "follow_request" : "follow",
+      type: finalStatus === "pending" ? "follow_request" : isFriend ? "friend_accepted" : "follow",
       targetType: "user",
       targetId: auth.user.id,
       titleParams: { actor: `@${auth.user.username}` },
       linkPath:
         finalStatus === "pending" ? "/community" : `/u/${encodeURIComponent(auth.user.username)}`,
     });
-    return c.json({ id: row?.id, status: finalStatus }, 200);
+    return c.json({ id: row?.id, status: finalStatus, isFriend }, 200);
   });
 
   app.delete("/api/v1/community/users/:userId/follow", async (c) => {
@@ -756,18 +767,31 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
     if (updated.length === 0) {
       return c.json({ error: { code: "NOT_FOUND", message: "Follow request not found" } }, 404);
     }
+    let isFriend = false;
     if (updated[0]?.followerId) {
+      const [reverse] = await deps.db
+        .select({ id: userFollows.id })
+        .from(userFollows)
+        .where(
+          and(
+            eq(userFollows.followerId, auth.user.id),
+            eq(userFollows.followingId, updated[0].followerId),
+            eq(userFollows.status, "accepted"),
+          ),
+        )
+        .limit(1);
+      isFriend = Boolean(reverse);
       void createUserNotification(deps.db, {
         userId: updated[0].followerId,
         actorId: auth.user.id,
-        type: "follow_accepted",
+        type: isFriend ? "friend_accepted" : "follow_accepted",
         targetType: "user",
         targetId: auth.user.id,
         titleParams: { actor: `@${auth.user.username}` },
         linkPath: `/u/${encodeURIComponent(auth.user.username)}`,
       });
     }
-    return c.json({ status: "accepted" }, 200);
+    return c.json({ status: "accepted", isFriend }, 200);
   });
 
   app.delete("/api/v1/community/follows/:followId", async (c) => {
@@ -795,26 +819,6 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
       .delete(userFollows)
       .where(
         and(eq(userFollows.followerId, followerId), eq(userFollows.followingId, auth.user.id)),
-      );
-    return c.body(null, 204);
-  });
-
-  app.delete("/api/v1/community/users/:userId/friend", async (c) => {
-    const auth = getAuthContext(c);
-    const targetId = c.req.param("userId");
-    await deps.db
-      .delete(userFriendships)
-      .where(
-        or(
-          and(
-            eq(userFriendships.requesterId, auth.user.id),
-            eq(userFriendships.addresseeId, targetId),
-          ),
-          and(
-            eq(userFriendships.requesterId, targetId),
-            eq(userFriendships.addresseeId, auth.user.id),
-          ),
-        ),
       );
     return c.body(null, 204);
   });
@@ -871,22 +875,8 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
         .where(and(eq(userFollows.followerId, target.id), eq(userFollows.status, "accepted")));
       userIds = rows.map((r) => r.uid);
     } else {
-      const rows = await deps.db
-        .select({
-          requesterId: userFriendships.requesterId,
-          addresseeId: userFriendships.addresseeId,
-        })
-        .from(userFriendships)
-        .where(
-          and(
-            eq(userFriendships.status, "accepted"),
-            or(
-              eq(userFriendships.requesterId, target.id),
-              eq(userFriendships.addresseeId, target.id),
-            ),
-          ),
-        );
-      userIds = rows.map((r) => (r.requesterId === target.id ? r.addresseeId : r.requesterId));
+      const mutualIds = await getMutualFriendIds(deps.db, target.id);
+      userIds = Array.from(mutualIds);
     }
 
     const filteredIds = userIds.filter((uid) => !blocked.has(uid));
@@ -919,137 +909,16 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
         role: row.user.role,
         bio: canSeeBio ? (row.privacy?.bio ?? null) : null,
         isFollowing: rel.isFollowing,
+        isFollowedBy: rel.isFollowedBy,
         followPending: rel.followPending,
         isFriend: rel.isFriend,
-        friendRequestPending: rel.friendRequestPending,
-        friendRequestDirection: rel.friendRequestDirection,
+        friendRequestPending: false,
+        friendRequestDirection: null,
         isMuted: rel.isMuted,
       };
     });
 
     return c.json({ items, page, pageSize, hasMore }, 200);
-  });
-
-  app.post("/api/v1/community/users/:userId/friend", async (c) => {
-    const auth = getAuthContext(c);
-    const targetId = c.req.param("userId");
-    if (targetId === auth.user.id) {
-      return c.json(
-        { error: { code: "VALIDATION_ERROR", message: "Cannot friend yourself" } },
-        400,
-      );
-    }
-    if (!(await ensureUserExists(deps.db, targetId))) {
-      return c.json({ error: { code: "NOT_FOUND", message: "User not found" } }, 404);
-    }
-    if (await isBlockedBetween(deps.db, auth.user.id, targetId)) {
-      return c.json({ error: { code: "FORBIDDEN", message: "Action blocked between users" } }, 403);
-    }
-    const privacy = await getPrivacySettings(deps.db, targetId);
-    if (privacy.profileVisibility === "private") {
-      return c.json(
-        { error: { code: "FORBIDDEN", message: "This user's profile is private" } },
-        403,
-      );
-    }
-
-    const [pairA, pairB] =
-      auth.user.id < targetId ? [auth.user.id, targetId] : [targetId, auth.user.id];
-
-    const result = await deps.db.transaction(async (tx) => {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtext(${`friendship:${pairA}:${pairB}`}))`,
-      );
-
-      // Check if target already sent a request -> accept immediately
-      const [reverse] = await tx
-        .select()
-        .from(userFriendships)
-        .where(
-          and(
-            eq(userFriendships.requesterId, targetId),
-            eq(userFriendships.addresseeId, auth.user.id),
-          ),
-        )
-        .limit(1);
-      if (reverse) {
-        await tx
-          .update(userFriendships)
-          .set({ status: "accepted", updatedAt: new Date() })
-          .where(eq(userFriendships.id, reverse.id));
-        await tx
-          .delete(userFriendships)
-          .where(
-            and(
-              eq(userFriendships.requesterId, auth.user.id),
-              eq(userFriendships.addresseeId, targetId),
-            ),
-          );
-        return { id: reverse.id, status: "accepted" as const };
-      }
-
-      const [row] = await tx
-        .insert(userFriendships)
-        .values({ requesterId: auth.user.id, addresseeId: targetId, status: "pending" })
-        .onConflictDoUpdate({
-          target: [userFriendships.requesterId, userFriendships.addresseeId],
-          set: {
-            status: sql`CASE WHEN ${userFriendships.status} = 'accepted' THEN 'accepted' ELSE 'pending' END`,
-            updatedAt: new Date(),
-          },
-        })
-        .returning();
-      return { id: row?.id, status: row?.status ?? "pending" };
-    });
-    void createUserNotification(deps.db, {
-      userId: targetId,
-      actorId: auth.user.id,
-      type: result.status === "accepted" ? "friend_accepted" : "friend_request",
-      targetType: "user",
-      targetId: auth.user.id,
-      titleParams: { actor: `@${auth.user.username}` },
-      linkPath:
-        result.status === "accepted"
-          ? `/u/${encodeURIComponent(auth.user.username)}`
-          : "/community",
-    });
-    return c.json(result, 200);
-  });
-
-  app.post("/api/v1/community/friendships/:friendshipId/accept", async (c) => {
-    const auth = getAuthContext(c);
-    const friendshipId = c.req.param("friendshipId");
-    const updated = await deps.db
-      .update(userFriendships)
-      .set({ status: "accepted", updatedAt: new Date() })
-      .where(
-        and(eq(userFriendships.id, friendshipId), eq(userFriendships.addresseeId, auth.user.id)),
-      )
-      .returning({ id: userFriendships.id });
-    if (updated.length === 0) {
-      return c.json({ error: { code: "NOT_FOUND", message: "Friend request not found" } }, 404);
-    }
-    return c.json({ status: "accepted" }, 200);
-  });
-
-  app.delete("/api/v1/community/users/:userId/friend", async (c) => {
-    const auth = getAuthContext(c);
-    const targetId = c.req.param("userId");
-    await deps.db
-      .delete(userFriendships)
-      .where(
-        or(
-          and(
-            eq(userFriendships.requesterId, auth.user.id),
-            eq(userFriendships.addresseeId, targetId),
-          ),
-          and(
-            eq(userFriendships.requesterId, targetId),
-            eq(userFriendships.addresseeId, auth.user.id),
-          ),
-        ),
-      );
-    return c.body(null, 204);
   });
 
   app.post("/api/v1/community/users/:userId/block", async (c) => {
@@ -1163,36 +1032,19 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
 
   app.get("/api/v1/community/requests", async (c) => {
     const auth = getAuthContext(c);
-    const [followRows, friendRows] = await Promise.all([
-      deps.db
-        .select({
-          id: userFollows.id,
-          userId: users.id,
-          username: users.username,
-          displayName: users.displayName,
-          avatarUrl: users.avatarUrl,
-          createdAt: userFollows.createdAt,
-        })
-        .from(userFollows)
-        .innerJoin(users, eq(users.id, userFollows.followerId))
-        .where(and(eq(userFollows.followingId, auth.user.id), eq(userFollows.status, "pending")))
-        .orderBy(desc(userFollows.createdAt)),
-      deps.db
-        .select({
-          id: userFriendships.id,
-          userId: users.id,
-          username: users.username,
-          displayName: users.displayName,
-          avatarUrl: users.avatarUrl,
-          createdAt: userFriendships.createdAt,
-        })
-        .from(userFriendships)
-        .innerJoin(users, eq(users.id, userFriendships.requesterId))
-        .where(
-          and(eq(userFriendships.addresseeId, auth.user.id), eq(userFriendships.status, "pending")),
-        )
-        .orderBy(desc(userFriendships.createdAt)),
-    ]);
+    const followRows = await deps.db
+      .select({
+        id: userFollows.id,
+        userId: users.id,
+        username: users.username,
+        displayName: users.displayName,
+        avatarUrl: users.avatarUrl,
+        createdAt: userFollows.createdAt,
+      })
+      .from(userFollows)
+      .innerJoin(users, eq(users.id, userFollows.followerId))
+      .where(and(eq(userFollows.followingId, auth.user.id), eq(userFollows.status, "pending")))
+      .orderBy(desc(userFollows.createdAt));
 
     return c.json(
       {
@@ -1204,14 +1056,7 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
           avatarUrl: r.avatarUrl,
           createdAt: r.createdAt.toISOString(),
         })),
-        friendRequests: friendRows.map((r) => ({
-          id: r.id,
-          userId: r.userId,
-          username: r.username,
-          displayName: r.displayName,
-          avatarUrl: r.avatarUrl,
-          createdAt: r.createdAt.toISOString(),
-        })),
+        friendRequests: [],
       },
       200,
     );
@@ -1936,7 +1781,10 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
     request: {
       query: z.object({
         mode: z.enum(["chronological", "ranked"]).default("chronological"),
-        scope: z.enum(["following", "discover"]).default("discover"),
+        scope: communityFeedScopeSchema.default("discover"),
+        kind: communityFeedKindFilterSchema.default("all"),
+        limit: z.coerce.number().int().min(1).max(100).default(40),
+        offset: z.coerce.number().int().min(0).max(500).default(0),
       }),
     },
     responses: {
@@ -1949,223 +1797,443 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
 
   app.openapi(feedRoute, async (c) => {
     const auth = getAuthContext(c);
-    const { mode, scope } = c.req.valid("query");
+    const { mode, scope, kind, limit, offset } = c.req.valid("query");
 
-    const [blocked, muted, followingRows, friendRows] = await Promise.all([
+    const [blocked, muted, followingRows, friendSet] = await Promise.all([
       getBlockedUserIds(deps.db, auth.user.id),
       getMutedUserIds(deps.db, auth.user.id),
       deps.db
         .select({ followingId: userFollows.followingId })
         .from(userFollows)
         .where(and(eq(userFollows.followerId, auth.user.id), eq(userFollows.status, "accepted"))),
-      deps.db
-        .select({
-          requesterId: userFriendships.requesterId,
-          addresseeId: userFriendships.addresseeId,
-        })
-        .from(userFriendships)
-        .where(
-          and(
-            eq(userFriendships.status, "accepted"),
-            or(
-              eq(userFriendships.requesterId, auth.user.id),
-              eq(userFriendships.addresseeId, auth.user.id),
-            ),
-          ),
-        ),
+      getMutualFriendIds(deps.db, auth.user.id),
     ]);
 
     const followingSet = new Set(followingRows.map((r) => r.followingId));
-    const friendSet = new Set<string>();
-    for (const f of friendRows) {
-      friendSet.add(f.requesterId === auth.user.id ? f.addresseeId : f.requesterId);
-    }
 
     const canIncludeAuthor = (authorId: string) => {
       if (blocked.has(authorId) || muted.has(authorId)) return false;
+      if (scope === "friends") {
+        return authorId === auth.user.id || friendSet.has(authorId);
+      }
       if (scope === "following") {
         return authorId === auth.user.id || followingSet.has(authorId) || friendSet.has(authorId);
       }
       return true;
     };
 
-    const feedItems: Array<CommunityFeedItem & { _score: number }> = [];
-
-    // 1. Reviews (filter by allowed authors in SQL before limit when scope=following, #223)
-    const followingAuthorIds =
-      scope === "following"
-        ? Array.from(new Set([auth.user.id, ...followingSet, ...friendSet])).filter(
+    const scopedAuthorIds =
+      scope === "friends"
+        ? Array.from(new Set([auth.user.id, ...friendSet])).filter(
             (uid) => !blocked.has(uid) && !muted.has(uid),
           )
-        : null;
-
-    const reviewRows =
-      followingAuthorIds && followingAuthorIds.length === 0
-        ? []
-        : await deps.db
-            .select({
-              review: reviews,
-              author: {
-                id: users.id,
-                username: users.username,
-                displayName: users.displayName,
-                avatarUrl: users.avatarUrl,
-              },
-              media: {
-                id: mediaItems.id,
-                mediaType: mediaItems.mediaType,
-                title: mediaItems.title,
-                posterUrl: mediaItems.posterUrl,
-              },
-            })
-            .from(reviews)
-            .innerJoin(users, eq(reviews.userId, users.id))
-            .innerJoin(mediaItems, eq(reviews.mediaItemId, mediaItems.id))
-            .where(
-              and(
-                eq(reviews.isHidden, false),
-                eq(users.isActive, true),
-                ...(followingAuthorIds ? [inArray(reviews.userId, followingAuthorIds)] : []),
-              ),
+        : scope === "following"
+          ? Array.from(new Set([auth.user.id, ...followingSet, ...friendSet])).filter(
+              (uid) => !blocked.has(uid) && !muted.has(uid),
             )
-            .orderBy(desc(reviews.createdAt))
-            .limit(30);
+          : null;
 
-    const reviewAuthorBatch = await batchRelationAndPrivacy(
-      deps.db,
-      auth.user.id,
-      reviewRows.filter((r) => canIncludeAuthor(r.review.userId)).map((r) => r.review.userId),
-    );
+    const perSourceLimit = Math.min(80, Math.max(30, offset + limit + 10));
+    const feedItems: Array<CommunityFeedItem & { _score: number }> = [];
+    const recentActivityPairs = new Map<string, number>();
 
-    for (const row of reviewRows) {
-      if (!canIncludeAuthor(row.review.userId)) continue;
-      if (row.review.userId !== auth.user.id) {
-        const rel = reviewAuthorBatch.getRelation(row.review.userId);
-        const priv = reviewAuthorBatch.getPrivacy(row.review.userId);
-        if (
-          !canViewSection(priv.reviewsVisibility, rel) ||
-          !canViewSection(normalizeVisibility(row.review.visibility), rel)
-        ) {
-          continue;
-        }
-      }
+    // 1. Reviews (filter by allowed authors in SQL before limit when scoped, #223)
+    if (kind === "all" || kind === "review") {
+      const reviewRows =
+        scopedAuthorIds && scopedAuthorIds.length === 0
+          ? []
+          : await deps.db
+              .select({
+                review: reviews,
+                author: {
+                  id: users.id,
+                  username: users.username,
+                  displayName: users.displayName,
+                  avatarUrl: users.avatarUrl,
+                },
+                media: {
+                  id: mediaItems.id,
+                  mediaType: mediaItems.mediaType,
+                  title: mediaItems.title,
+                  posterUrl: mediaItems.posterUrl,
+                },
+              })
+              .from(reviews)
+              .innerJoin(users, eq(reviews.userId, users.id))
+              .innerJoin(mediaItems, eq(reviews.mediaItemId, mediaItems.id))
+              .where(
+                and(
+                  eq(reviews.isHidden, false),
+                  eq(users.isActive, true),
+                  ...(scopedAuthorIds ? [inArray(reviews.userId, scopedAuthorIds)] : []),
+                ),
+              )
+              .orderBy(desc(reviews.createdAt))
+              .limit(perSourceLimit);
 
-      const isFriend = friendSet.has(row.review.userId);
-      const hoursOld = Math.max(1, (Date.now() - row.review.createdAt.getTime()) / 3_600_000);
-      const score = (isFriend ? 30 : followingSet.has(row.review.userId) ? 15 : 5) + 100 / hoursOld;
-      feedItems.push({
-        id: `review:${row.review.id}`,
-        kind: "review",
-        createdAt: row.review.createdAt.toISOString(),
-        rankReason:
-          mode === "ranked"
-            ? isFriend
-              ? "Recent review from a friend"
-              : followingSet.has(row.review.userId)
-                ? "Recent review from someone you follow"
-                : "Recent community review"
-            : null,
-        author: row.author,
-        title: `Reviewed ${row.media.title}`,
-        summary: row.review.body,
-        mediaItem: row.media,
-        rating: row.review.rating !== null ? Number(row.review.rating) : null,
-        targetId: row.review.id,
-        reactionCount: 0,
-        commentCount: 0,
-        _score: score,
-      });
-    }
-
-    // 2. Opted-in auto-published activities (subordinated to activityVisibility !== 'private')
-    const optedInSettings = await deps.db
-      .select({
-        userId: userPrivacySettings.userId,
-        activityVisibility: userPrivacySettings.activityVisibility,
-      })
-      .from(userPrivacySettings)
-      .where(
-        and(
-          eq(userPrivacySettings.autoPublishActivity, true),
-          ne(userPrivacySettings.activityVisibility, "private"),
-        ),
-      );
-
-    const optedInUserIds = optedInSettings
-      .map((s) => s.userId)
-      .filter((uid) => canIncludeAuthor(uid));
-
-    if (optedInUserIds.length > 0) {
-      const actRows = await withSystemBypassRls(deps.db, async (tx) =>
-        tx
-          .select({
-            activity: mediaActivity,
-            author: {
-              id: users.id,
-              username: users.username,
-              displayName: users.displayName,
-              avatarUrl: users.avatarUrl,
-            },
-            media: {
-              id: mediaItems.id,
-              mediaType: mediaItems.mediaType,
-              title: mediaItems.title,
-              posterUrl: mediaItems.posterUrl,
-            },
-          })
-          .from(mediaActivity)
-          .innerJoin(users, eq(mediaActivity.userId, users.id))
-          .innerJoin(mediaItems, eq(mediaActivity.mediaItemId, mediaItems.id))
-          .where(and(inArray(mediaActivity.userId, optedInUserIds), eq(users.isActive, true)))
-          .orderBy(desc(mediaActivity.watchedAt))
-          .limit(20),
-      );
-
-      const actBatch = await batchRelationAndPrivacy(
+      const reviewAuthorBatch = await batchRelationAndPrivacy(
         deps.db,
         auth.user.id,
-        actRows.map((r) => r.activity.userId),
+        reviewRows.filter((r) => canIncludeAuthor(r.review.userId)).map((r) => r.review.userId),
       );
-      const settingByUser = new Map(optedInSettings.map((s) => [s.userId, s]));
 
-      for (const row of actRows) {
-        const setting = settingByUser.get(row.activity.userId);
-        const rel = actBatch.getRelation(row.activity.userId);
-        if (!canViewSection(normalizeVisibility(setting?.activityVisibility), rel)) continue;
-        const activityTime = row.activity.watchedAt ?? row.activity.createdAt;
-        const hoursOld = Math.max(1, (Date.now() - activityTime.getTime()) / 3_600_000);
-        const score = (friendSet.has(row.activity.userId) ? 20 : 10) + 70 / hoursOld;
+      for (const row of reviewRows) {
+        if (!canIncludeAuthor(row.review.userId)) continue;
+        if (row.review.userId !== auth.user.id) {
+          const rel = reviewAuthorBatch.getRelation(row.review.userId);
+          const priv = reviewAuthorBatch.getPrivacy(row.review.userId);
+          if (
+            !canViewSection(priv.reviewsVisibility, rel) ||
+            !canViewSection(normalizeVisibility(row.review.visibility), rel)
+          ) {
+            continue;
+          }
+        }
+
+        const pairKey = `${row.review.userId}:${row.review.mediaItemId}`;
+        recentActivityPairs.set(pairKey, row.review.createdAt.getTime());
+
+        const isFriend = friendSet.has(row.review.userId);
+        const hoursOld = Math.max(1, (Date.now() - row.review.createdAt.getTime()) / 3_600_000);
+        const score =
+          (isFriend ? 30 : followingSet.has(row.review.userId) ? 15 : 5) + 100 / hoursOld;
         feedItems.push({
-          id: `activity:${row.activity.id}`,
-          kind: "activity",
-          createdAt: activityTime.toISOString(),
-          rankReason: mode === "ranked" ? "Recent watch activity" : null,
+          id: `review:${row.review.id}`,
+          kind: "review",
+          actionType: "reviewed",
+          createdAt: row.review.createdAt.toISOString(),
+          rankReason:
+            mode === "ranked"
+              ? isFriend
+                ? "Recent review from a friend"
+                : followingSet.has(row.review.userId)
+                  ? "Recent review from someone you follow"
+                  : "Recent community review"
+              : null,
           author: row.author,
-          title: `${row.activity.isRewatch ? "Rewatched" : "Watched"} ${row.media.title}`,
-          summary: row.activity.notes,
+          title: `Reviewed ${row.media.title}`,
+          summary: row.review.body,
           mediaItem: row.media,
-          rating: null,
-          targetId: row.activity.id,
+          episode: null,
+          rating: row.review.rating !== null ? Number(row.review.rating) : null,
+          containsSpoilers: row.review.containsSpoilers,
+          collectionItemCount: null,
+          targetId: row.review.id,
           reactionCount: 0,
           commentCount: 0,
+          myReactions: [],
           _score: score,
         });
       }
     }
 
-    // Populate real reactionCount & commentCount on feed review items (#213)
-    const feedReviewIds = feedItems
-      .filter((item) => item.kind === "review")
-      .map((item) => item.targetId);
-    if (feedReviewIds.length > 0) {
+    // 2. Watch activities (#310 & #311): query media_activity directly and apply per-user privacy/autoPublishActivity
+    if (kind === "all" || kind === "activity") {
+      const actRows =
+        scopedAuthorIds && scopedAuthorIds.length === 0
+          ? []
+          : await withSystemBypassRls(deps.db, async (tx) =>
+              tx
+                .select({
+                  activity: mediaActivity,
+                  author: {
+                    id: users.id,
+                    username: users.username,
+                    displayName: users.displayName,
+                    avatarUrl: users.avatarUrl,
+                  },
+                  media: {
+                    id: mediaItems.id,
+                    mediaType: mediaItems.mediaType,
+                    title: mediaItems.title,
+                    posterUrl: mediaItems.posterUrl,
+                  },
+                  episode: {
+                    seasonNumber: tvEpisodes.seasonNumber,
+                    episodeNumber: tvEpisodes.episodeNumber,
+                    name: tvEpisodes.name,
+                  },
+                })
+                .from(mediaActivity)
+                .innerJoin(users, eq(mediaActivity.userId, users.id))
+                .innerJoin(mediaItems, eq(mediaActivity.mediaItemId, mediaItems.id))
+                .leftJoin(tvEpisodes, eq(mediaActivity.tvEpisodeId, tvEpisodes.id))
+                .where(
+                  and(
+                    eq(users.isActive, true),
+                    ...(scopedAuthorIds ? [inArray(mediaActivity.userId, scopedAuthorIds)] : []),
+                  ),
+                )
+                .orderBy(
+                  desc(sql`COALESCE(${mediaActivity.watchedAt}, ${mediaActivity.createdAt})`),
+                )
+                .limit(perSourceLimit),
+            );
+
+      const actBatch = await batchRelationAndPrivacy(
+        deps.db,
+        auth.user.id,
+        actRows.filter((r) => canIncludeAuthor(r.activity.userId)).map((r) => r.activity.userId),
+      );
+
+      for (const row of actRows) {
+        if (!canIncludeAuthor(row.activity.userId)) continue;
+        const priv = actBatch.getPrivacy(row.activity.userId);
+        const rel = actBatch.getRelation(row.activity.userId);
+        if (!priv.autoPublishActivity) continue;
+        if (row.activity.userId !== auth.user.id && !canViewSection(priv.activityVisibility, rel)) {
+          continue;
+        }
+        const activityTime = row.activity.watchedAt ?? row.activity.createdAt;
+        const pairKey = `${row.activity.userId}:${row.activity.mediaItemId}`;
+        const prevPairTime = recentActivityPairs.get(pairKey);
+        if (!prevPairTime || activityTime.getTime() > prevPairTime) {
+          recentActivityPairs.set(pairKey, activityTime.getTime());
+        }
+
+        const episodeInfo =
+          row.episode && row.episode.seasonNumber !== null && row.episode.episodeNumber !== null
+            ? {
+                seasonNumber: row.episode.seasonNumber,
+                episodeNumber: row.episode.episodeNumber,
+                name: row.episode.name ?? null,
+              }
+            : null;
+        const episodeSuffix = episodeInfo
+          ? ` · S${String(episodeInfo.seasonNumber).padStart(2, "0")}E${String(episodeInfo.episodeNumber).padStart(2, "0")}`
+          : "";
+        const hoursOld = Math.max(1, (Date.now() - activityTime.getTime()) / 3_600_000);
+        const isFriend = friendSet.has(row.activity.userId);
+        const score =
+          (isFriend ? 22 : followingSet.has(row.activity.userId) ? 14 : 6) + 75 / hoursOld;
+        feedItems.push({
+          id: `activity:${row.activity.id}`,
+          kind: "activity",
+          actionType: row.activity.isRewatch ? "rewatched" : "watched",
+          createdAt: activityTime.toISOString(),
+          rankReason:
+            mode === "ranked"
+              ? isFriend
+                ? "Recent watch from a friend"
+                : "Recent watch activity"
+              : null,
+          author: row.author,
+          title: `${row.activity.isRewatch ? "Rewatched" : "Watched"} ${row.media.title}${episodeSuffix}`,
+          summary: row.activity.notes,
+          mediaItem: row.media,
+          episode: episodeInfo,
+          rating: null,
+          containsSpoilers: false,
+          collectionItemCount: null,
+          targetId: row.activity.id,
+          reactionCount: 0,
+          commentCount: 0,
+          myReactions: [],
+          _score: score,
+        });
+      }
+    }
+
+    // 3. Significant library updates (#311): completed / started / planned / rated
+    if (kind === "all" || kind === "library") {
+      const libRows =
+        scopedAuthorIds && scopedAuthorIds.length === 0
+          ? []
+          : await withSystemBypassRls(deps.db, async (tx) =>
+              tx
+                .select({
+                  entry: userMedia,
+                  author: {
+                    id: users.id,
+                    username: users.username,
+                    displayName: users.displayName,
+                    avatarUrl: users.avatarUrl,
+                  },
+                  media: {
+                    id: mediaItems.id,
+                    mediaType: mediaItems.mediaType,
+                    title: mediaItems.title,
+                    posterUrl: mediaItems.posterUrl,
+                  },
+                })
+                .from(userMedia)
+                .innerJoin(users, eq(userMedia.userId, users.id))
+                .innerJoin(mediaItems, eq(userMedia.mediaItemId, mediaItems.id))
+                .where(
+                  and(
+                    eq(users.isActive, true),
+                    inArray(userMedia.status, ["completed", "in_progress", "planned"]),
+                    ...(scopedAuthorIds ? [inArray(userMedia.userId, scopedAuthorIds)] : []),
+                  ),
+                )
+                .orderBy(desc(userMedia.updatedAt))
+                .limit(perSourceLimit),
+            );
+
+      const libBatch = await batchRelationAndPrivacy(
+        deps.db,
+        auth.user.id,
+        libRows.filter((r) => canIncludeAuthor(r.entry.userId)).map((r) => r.entry.userId),
+      );
+
+      for (const row of libRows) {
+        if (!canIncludeAuthor(row.entry.userId)) continue;
+        const priv = libBatch.getPrivacy(row.entry.userId);
+        const rel = libBatch.getRelation(row.entry.userId);
+        if (!priv.autoPublishActivity) continue;
+        if (row.entry.userId !== auth.user.id && !canViewSection(priv.libraryVisibility, rel)) {
+          continue;
+        }
+        // Deduplicate against a watch activity or review for the same user+media within 10 minutes
+        const pairKey = `${row.entry.userId}:${row.entry.mediaItemId}`;
+        const existingTs = recentActivityPairs.get(pairKey);
+        if (
+          kind === "all" &&
+          existingTs !== undefined &&
+          Math.abs(existingTs - row.entry.updatedAt.getTime()) < 10 * 60_000
+        ) {
+          continue;
+        }
+
+        const actionType =
+          row.entry.status === "completed"
+            ? "completed"
+            : row.entry.status === "in_progress"
+              ? "started"
+              : "planned";
+        const verb =
+          actionType === "completed"
+            ? "Completed"
+            : actionType === "started"
+              ? "Started watching"
+              : "Added to library";
+        const hoursOld = Math.max(1, (Date.now() - row.entry.updatedAt.getTime()) / 3_600_000);
+        const isFriend = friendSet.has(row.entry.userId);
+        const score = (isFriend ? 18 : followingSet.has(row.entry.userId) ? 11 : 4) + 55 / hoursOld;
+
+        feedItems.push({
+          id: `library:${row.entry.id}`,
+          kind: "library",
+          actionType,
+          createdAt: row.entry.updatedAt.toISOString(),
+          rankReason: mode === "ranked" ? "Recent library update" : null,
+          author: row.author,
+          title: `${verb} ${row.media.title}`,
+          summary: row.entry.notes,
+          mediaItem: row.media,
+          episode: null,
+          rating: row.entry.rating !== null ? Number(row.entry.rating) : null,
+          containsSpoilers: false,
+          collectionItemCount: null,
+          targetId: row.entry.id,
+          reactionCount: 0,
+          commentCount: 0,
+          myReactions: [],
+          _score: score,
+        });
+      }
+    }
+
+    // 4. Shared collections (#311)
+    if (kind === "all" || kind === "collection") {
+      const colRows =
+        scopedAuthorIds && scopedAuthorIds.length === 0
+          ? []
+          : await withSystemBypassRls(deps.db, async (tx) =>
+              tx
+                .select({
+                  collection: collections,
+                  author: {
+                    id: users.id,
+                    username: users.username,
+                    displayName: users.displayName,
+                    avatarUrl: users.avatarUrl,
+                  },
+                  itemCount: sql<number>`COUNT(${collectionItems.id})::int`,
+                })
+                .from(collections)
+                .innerJoin(users, eq(collections.userId, users.id))
+                .leftJoin(collectionItems, eq(collectionItems.collectionId, collections.id))
+                .where(
+                  and(
+                    eq(users.isActive, true),
+                    ne(collections.visibility, "private"),
+                    ...(scopedAuthorIds ? [inArray(collections.userId, scopedAuthorIds)] : []),
+                  ),
+                )
+                .groupBy(collections.id, users.id)
+                .orderBy(desc(collections.updatedAt))
+                .limit(20),
+            );
+
+      const colBatch = await batchRelationAndPrivacy(
+        deps.db,
+        auth.user.id,
+        colRows
+          .filter((r) => canIncludeAuthor(r.collection.userId))
+          .map((r) => r.collection.userId),
+      );
+
+      for (const row of colRows) {
+        if (!canIncludeAuthor(row.collection.userId)) continue;
+        if (row.collection.userId !== auth.user.id) {
+          const priv = colBatch.getPrivacy(row.collection.userId);
+          const rel = colBatch.getRelation(row.collection.userId);
+          if (
+            !canViewSection(priv.listsVisibility, rel) ||
+            !canViewSection(normalizeVisibility(row.collection.visibility), rel)
+          ) {
+            continue;
+          }
+        }
+
+        const hoursOld = Math.max(1, (Date.now() - row.collection.updatedAt.getTime()) / 3_600_000);
+        const isFriend = friendSet.has(row.collection.userId);
+        const score =
+          (isFriend ? 24 : followingSet.has(row.collection.userId) ? 13 : 5) + 65 / hoursOld;
+        feedItems.push({
+          id: `collection:${row.collection.id}`,
+          kind: "collection",
+          actionType: "collection_shared",
+          createdAt: row.collection.updatedAt.toISOString(),
+          rankReason: mode === "ranked" ? "Shared collection" : null,
+          author: row.author,
+          title: row.collection.name,
+          summary: row.collection.description,
+          mediaItem: null,
+          episode: null,
+          rating: null,
+          containsSpoilers: false,
+          collectionItemCount: Number(row.itemCount ?? 0),
+          targetId: row.collection.id,
+          reactionCount: 0,
+          commentCount: 0,
+          myReactions: [],
+          _score: score,
+        });
+      }
+    }
+
+    // Populate real reactionCount, myReactions & commentCount on review and collection items (#213, #311)
+    const interactiveKinds = ["review", "collection"] as const;
+    for (const targetKind of interactiveKinds) {
+      const targetIds = feedItems
+        .filter((item) => item.kind === targetKind)
+        .map((item) => item.targetId);
+      if (targetIds.length === 0) continue;
+
       const [feedReactions, feedComments] = await Promise.all([
         deps.db
-          .select({ targetId: socialReactions.targetId, userId: socialReactions.userId })
+          .select({
+            targetId: socialReactions.targetId,
+            userId: socialReactions.userId,
+            reaction: socialReactions.reaction,
+          })
           .from(socialReactions)
           .where(
             and(
-              eq(socialReactions.targetType, "review"),
-              inArray(socialReactions.targetId, feedReviewIds),
+              eq(socialReactions.targetType, targetKind),
+              inArray(socialReactions.targetId, targetIds),
             ),
           ),
         deps.db
@@ -2173,16 +2241,22 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
           .from(socialComments)
           .where(
             and(
-              eq(socialComments.targetType, "review"),
+              eq(socialComments.targetType, targetKind),
               eq(socialComments.isHidden, false),
-              inArray(socialComments.targetId, feedReviewIds),
+              inArray(socialComments.targetId, targetIds),
             ),
           ),
       ]);
       const reactionCounts = new Map<string, number>();
+      const myReactionsMap = new Map<string, ReactionType[]>();
       for (const r of feedReactions) {
         if (blocked.has(r.userId)) continue;
         reactionCounts.set(r.targetId, (reactionCounts.get(r.targetId) ?? 0) + 1);
+        if (r.userId === auth.user.id) {
+          const list = myReactionsMap.get(r.targetId) ?? [];
+          list.push(r.reaction as ReactionType);
+          myReactionsMap.set(r.targetId, list);
+        }
       }
       const commentCounts = new Map<string, number>();
       for (const cm of feedComments) {
@@ -2190,9 +2264,10 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
         commentCounts.set(cm.targetId, (commentCounts.get(cm.targetId) ?? 0) + 1);
       }
       for (const item of feedItems) {
-        if (item.kind === "review") {
+        if (item.kind === targetKind) {
           item.reactionCount = reactionCounts.get(item.targetId) ?? 0;
           item.commentCount = commentCounts.get(item.targetId) ?? 0;
+          item.myReactions = myReactionsMap.get(item.targetId) ?? [];
         }
       }
     }
@@ -2203,11 +2278,16 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
       feedItems.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     }
 
+    const sliced = feedItems.slice(offset, offset + limit);
+    const hasMore = feedItems.length > offset + limit;
+
     return c.json(
       {
         mode,
         scope,
-        items: feedItems.slice(0, 40).map(({ _score: _ignored, ...rest }) => rest),
+        kind,
+        hasMore,
+        items: sliced.map(({ _score: _ignored, ...rest }) => rest),
       },
       200,
     );

@@ -1,6 +1,8 @@
 ﻿import { OryvenApiError } from "@oryven/api-client";
 import type {
   CommunityFeedItem,
+  CommunityFeedKindFilter,
+  CommunityFeedScope,
   CommunityMemberSummary,
   ModerationTargetType,
   SocialComment,
@@ -29,7 +31,10 @@ import {
   Activity,
   AlertCircle,
   Ban,
+  BookOpen,
+  Eye,
   Flag,
+  FolderOpen,
   Heart,
   MessageSquare,
   MoreHorizontal,
@@ -50,7 +55,8 @@ import { ReportDialog } from "../components/community/ReportDialog.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
-import { formatDisplayDate, mediaDetailPath } from "../lib/media.ts";
+import { formatDisplayDate, formatEpisodeCode, mediaDetailPath } from "../lib/media.ts";
+import { useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 type CommunityTab = "feed" | "members";
 
@@ -61,8 +67,12 @@ export function CommunityPage() {
 
   const [activeTab, setActiveTab] = useState<CommunityTab>("feed");
   const [feedMode, setFeedMode] = useState<"chronological" | "ranked">("chronological");
-  const [feedScope, setFeedScope] = useState<"following" | "discover">("discover");
+  const [feedScope, setFeedScope] = useState<CommunityFeedScope>("discover");
+  const [feedKind, setFeedKind] = useState<CommunityFeedKindFilter>("all");
   const [feedItems, setFeedItems] = useState<CommunityFeedItem[]>([]);
+  const [feedHasMore, setFeedHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
   const [members, setMembers] = useState<CommunityMemberSummary[]>([]);
   const [memberQuery, setMemberQuery] = useState("");
   const [requests, setRequests] = useState<{
@@ -73,14 +83,7 @@ export function CommunityPage() {
       displayName: string | null;
       avatarUrl: string | null;
     }>;
-    friendRequests: Array<{
-      id: string;
-      userId: string;
-      username: string;
-      displayName: string | null;
-      avatarUrl: string | null;
-    }>;
-  }>({ followRequests: [], friendRequests: [] });
+  }>({ followRequests: [] });
   const [openCommentsFor, setOpenCommentsFor] = useState<string | null>(null);
   const [commentsByTarget, setCommentsByTarget] = useState<Record<string, SocialComment[]>>({});
   const [commentDraft, setCommentDraft] = useState("");
@@ -97,26 +100,26 @@ export function CommunityPage() {
     setError(null);
     try {
       if (activeTab === "feed") {
-        const res = await apiClient.getCommunityFeed({ mode: feedMode, scope: feedScope });
+        const res = await apiClient.getCommunityFeed({
+          mode: feedMode,
+          scope: feedScope,
+          kind: feedKind,
+          limit: 30,
+          offset: 0,
+        });
         setFeedItems(res.items.filter((item) => item.kind !== "poll"));
+        setFeedHasMore(Boolean(res.hasMore));
       } else if (activeTab === "members") {
         const [membersRes, reqRes] = await Promise.all([
           apiClient.listCommunityMembers(memberQuery.trim() || undefined),
           fetch("/api/v1/community/requests", { credentials: "include" })
-            .then((r) => (r.ok ? r.json() : { followRequests: [], friendRequests: [] }))
-            .catch(() => ({ followRequests: [], friendRequests: [] })),
+            .then((r) => (r.ok ? r.json() : { followRequests: [] }))
+            .catch(() => ({ followRequests: [] })),
         ]);
         setMembers(membersRes.items);
         setRequests(
           reqRes as {
             followRequests: Array<{
-              id: string;
-              userId: string;
-              username: string;
-              displayName: string | null;
-              avatarUrl: string | null;
-            }>;
-            friendRequests: Array<{
               id: string;
               userId: string;
               username: string;
@@ -135,11 +138,54 @@ export function CommunityPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, feedMode, feedScope, memberQuery, markSessionExpired, t, formatApiError]);
+  }, [
+    activeTab,
+    feedMode,
+    feedScope,
+    feedKind,
+    memberQuery,
+    markSessionExpired,
+    t,
+    formatApiError,
+  ]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useRealtimeRefresh(
+    ["community"],
+    useCallback(() => {
+      if (activeTab === "feed") {
+        void loadData();
+      }
+    }, [activeTab, loadData]),
+    activeTab === "feed",
+  );
+
+  const handleLoadMore = async () => {
+    if (loadingMore || !feedHasMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await apiClient.getCommunityFeed({
+        mode: feedMode,
+        scope: feedScope,
+        kind: feedKind,
+        limit: 30,
+        offset: feedItems.length,
+      });
+      const nextItems = res.items.filter((item) => item.kind !== "poll");
+      setFeedItems((prev) => {
+        const seen = new Set(prev.map((i) => i.id));
+        return [...prev, ...nextItems.filter((i) => !seen.has(i.id))];
+      });
+      setFeedHasMore(Boolean(res.hasMore));
+    } catch {
+      // ignore load more error
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleToggleComments = async (item: CommunityFeedItem) => {
     const key = item.targetId;
@@ -147,9 +193,10 @@ export function CommunityPage() {
       setOpenCommentsFor(null);
       return;
     }
+    const targetType = item.kind === "collection" ? "collection" : "review";
     setOpenCommentsFor(key);
     try {
-      const res = await apiClient.listComments("review", item.targetId);
+      const res = await apiClient.listComments(targetType, item.targetId);
       setCommentsByTarget((prev) => ({ ...prev, [key]: res.items }));
     } catch {
       setCommentsByTarget((prev) => ({ ...prev, [key]: [] }));
@@ -159,15 +206,19 @@ export function CommunityPage() {
   const handleSubmitComment = async (event: FormEvent, item: CommunityFeedItem) => {
     event.preventDefault();
     if (!commentDraft.trim()) return;
+    const targetType = item.kind === "collection" ? "collection" : "review";
     try {
       await apiClient.createComment({
-        targetType: "review",
+        targetType,
         targetId: item.targetId,
         body: commentDraft.trim(),
       });
       setCommentDraft("");
-      const res = await apiClient.listComments("review", item.targetId);
+      const res = await apiClient.listComments(targetType, item.targetId);
       setCommentsByTarget((prev) => ({ ...prev, [item.targetId]: res.items }));
+      setFeedItems((prev) =>
+        prev.map((fi) => (fi.id === item.id ? { ...fi, commentCount: fi.commentCount + 1 } : fi)),
+      );
       notify(t("community.commentPostedToast"), "success");
     } catch (err) {
       notify(formatApiError(err, t("community.commentPostFailed")), "error");
@@ -224,25 +275,40 @@ export function CommunityPage() {
       {/* Feed Tab */}
       {activeTab === "feed" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <Select
-              aria-label={t("community.feedOrderingAria")}
-              value={feedMode}
-              onChange={(e) => setFeedMode(e.target.value as "chronological" | "ranked")}
-              className="w-48"
-            >
-              <option value="chronological">{t("community.chronological")}</option>
-              <option value="ranked">{t("community.ranked")}</option>
-            </Select>
-            <Select
-              aria-label={t("community.feedTab")}
-              value={feedScope}
-              onChange={(e) => setFeedScope(e.target.value as "following" | "discover")}
-              className="w-48"
-            >
-              <option value="discover">{t("community.allInstance")}</option>
-              <option value="following">{t("community.friendsAndFollowing")}</option>
-            </Select>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Tabs
+              ariaLabel={t("community.feedTab")}
+              value={feedKind}
+              onChange={setFeedKind}
+              items={[
+                { value: "all", label: t("community.filterAll") },
+                { value: "activity", label: t("community.filterWatches") },
+                { value: "review", label: t("community.filterReviews") },
+                { value: "library", label: t("community.filterLibrary") },
+                { value: "collection", label: t("community.filterCollections") },
+              ]}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                aria-label={t("community.feedOrderingAria")}
+                value={feedMode}
+                onChange={(e) => setFeedMode(e.target.value as "chronological" | "ranked")}
+                className="w-44"
+              >
+                <option value="chronological">{t("community.chronological")}</option>
+                <option value="ranked">{t("community.ranked")}</option>
+              </Select>
+              <Select
+                aria-label={t("community.feedTab")}
+                value={feedScope}
+                onChange={(e) => setFeedScope(e.target.value as CommunityFeedScope)}
+                className="w-48"
+              >
+                <option value="discover">{t("community.allInstance")}</option>
+                <option value="following">{t("community.friendsAndFollowing")}</option>
+                <option value="friends">{t("community.scopeFriends")}</option>
+              </Select>
+            </div>
           </div>
 
           {loading ? (
@@ -259,15 +325,22 @@ export function CommunityPage() {
           ) : (
             <div className="space-y-3">
               {feedItems.map((item) => {
+                const isInteractive = item.kind === "review" || item.kind === "collection";
+                const isCollection = item.kind === "collection";
+                const isLibrary = item.kind === "library";
                 const isAutoActivity = item.kind === "activity";
                 const mediaHref = item.mediaItem
                   ? mediaDetailPath(item.mediaItem.id, item.mediaItem.mediaType)
-                  : null;
+                  : isCollection
+                    ? `/collections/${item.targetId}`
+                    : null;
+                const spoilerHidden = Boolean(item.containsSpoilers && !revealedSpoilers[item.id]);
+                const likedByMe = Boolean(item.myReactions?.includes("like"));
                 return (
                   <Card
                     key={item.id}
                     className={
-                      isAutoActivity
+                      isAutoActivity || isLibrary
                         ? "border-ink/[0.08] bg-canvas-subtle/80"
                         : "border-ink/[0.11] bg-surface"
                     }
@@ -298,16 +371,30 @@ export function CommunityPage() {
                         </Link>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant={isAutoActivity ? "neutral" : "info"}>
+                          <Badge
+                            variant={
+                              item.kind === "review" ? "info" : isCollection ? "accent" : "neutral"
+                            }
+                          >
                             {isAutoActivity ? (
                               <>
                                 <Activity className="h-3 w-3" />
-                                {t("community.activityBadge")}
+                                {t("community.kindActivity")}
+                              </>
+                            ) : isLibrary ? (
+                              <>
+                                <BookOpen className="h-3 w-3" />
+                                {t("community.kindLibrary")}
+                              </>
+                            ) : isCollection ? (
+                              <>
+                                <FolderOpen className="h-3 w-3" />
+                                {t("community.kindCollection")}
                               </>
                             ) : (
                               <>
                                 <MessageSquare className="h-3 w-3" />
-                                {t("community.reviewBadge")}
+                                {t("community.kindReview")}
                               </>
                             )}
                           </Badge>
@@ -355,45 +442,81 @@ export function CommunityPage() {
                                   : t("common.movie")}
                               </Badge>
                             )}
+                            {item.episode && (
+                              <Badge variant="accent">
+                                {formatEpisodeCode(
+                                  item.episode.seasonNumber,
+                                  item.episode.episodeNumber,
+                                )}
+                                {item.episode.name ? ` · ${item.episode.name}` : ""}
+                              </Badge>
+                            )}
+                            {isCollection &&
+                              item.collectionItemCount !== null &&
+                              item.collectionItemCount !== undefined && (
+                                <Badge variant="neutral">
+                                  {t("community.collectionItemCount", {
+                                    count: item.collectionItemCount,
+                                  })}
+                                </Badge>
+                              )}
                             <span className="text-xs font-medium text-ink-secondary">
                               {isAutoActivity
-                                ? item.title.startsWith("Rewatched")
+                                ? item.actionType === "rewatched"
                                   ? t("profile.rewatchedLabel")
                                   : t("common.watched")
-                                : t("community.reviewedLabel")}
+                                : isLibrary
+                                  ? item.title.replace(item.mediaItem?.title ?? "", "").trim()
+                                  : isCollection
+                                    ? t("community.kindCollection")
+                                    : t("community.reviewedLabel")}
                             </span>
                           </div>
                           <div className="text-sm font-semibold text-ink">
-                            {mediaHref && item.mediaItem ? (
+                            {mediaHref ? (
                               <Link to={mediaHref} className="hover:text-accent-hover">
-                                {item.mediaItem.title}
+                                {item.mediaItem ? item.mediaItem.title : item.title}
                               </Link>
                             ) : (
                               item.title
                             )}
                           </div>
-                          {item.summary && (
-                            <p className="line-clamp-3 text-xs leading-relaxed text-ink-subtle">
-                              {item.summary}
-                            </p>
-                          )}
+                          {item.summary &&
+                            (spoilerHidden ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="subtle"
+                                onClick={() =>
+                                  setRevealedSpoilers((prev) => ({ ...prev, [item.id]: true }))
+                                }
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                {t("community.spoilerHidden")}
+                              </Button>
+                            ) : (
+                              <p className="line-clamp-3 text-xs leading-relaxed text-ink-subtle">
+                                {item.summary}
+                              </p>
+                            ))}
                         </div>
                       </div>
 
                       {/* Feed Interactions */}
-                      {!isAutoActivity && (
+                      {isInteractive && (
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink/[0.08] pt-2.5">
                           <div className="flex items-center gap-2">
                             <Button
                               size="sm"
                               variant="ghost"
+                              className={likedByMe ? "text-accent-hover" : undefined}
                               aria-label={t("community.likeReviewAria", {
                                 count: item.reactionCount,
                               })}
                               onClick={() =>
                                 void apiClient
                                   .toggleReaction({
-                                    targetType: "review",
+                                    targetType: isCollection ? "collection" : "review",
                                     targetId: item.targetId,
                                     reaction: "like",
                                   })
@@ -401,7 +524,12 @@ export function CommunityPage() {
                                   .catch(() => notify(t("community.reactionFailed"), "error"))
                               }
                             >
-                              <Heart aria-hidden="true" className="h-3.5 w-3.5" />
+                              <Heart
+                                aria-hidden="true"
+                                className={
+                                  likedByMe ? "h-3.5 w-3.5 fill-current text-accent" : "h-3.5 w-3.5"
+                                }
+                              />
                               <span>{item.reactionCount}</span>
                             </Button>
                             <Button
@@ -422,7 +550,7 @@ export function CommunityPage() {
                             aria-label={t("community.reportItemAria")}
                             onClick={() =>
                               setReportTarget({
-                                targetType: "review",
+                                targetType: isCollection ? "collection" : "review",
                                 targetId: item.targetId,
                                 label: item.title,
                               })
@@ -470,6 +598,19 @@ export function CommunityPage() {
                   </Card>
                 );
               })}
+              {feedHasMore && (
+                <div className="flex justify-center pt-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                  >
+                    {loadingMore ? t("common.loading") : t("community.loadMore")}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -490,8 +631,8 @@ export function CommunityPage() {
             />
           </div>
 
-          {/* Incoming Follow & Friend Requests Inbox (#9) */}
-          {(requests.followRequests.length > 0 || requests.friendRequests.length > 0) && (
+          {/* Incoming Follow Requests Inbox (private accounts) */}
+          {requests.followRequests.length > 0 && (
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">{t("community.pendingRequestsTitle")}</CardTitle>
@@ -538,60 +679,6 @@ export function CommunityPage() {
                     </Button>
                   </div>
                 ))}
-                {requests.friendRequests.map((req) => (
-                  <div
-                    key={req.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-ink/[0.08] bg-canvas-subtle px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Avatar
-                        src={req.avatarUrl}
-                        name={req.displayName ?? req.username}
-                        size="sm"
-                      />
-                      <div>
-                        <span className="font-medium text-ink">@{req.username}</span>{" "}
-                        <span className="text-ink-secondary">
-                          {t("community.sentFriendRequest")}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void fetch(
-                            `/api/v1/community/friendships/${encodeURIComponent(req.id)}/accept`,
-                            { method: "POST", credentials: "include" },
-                          ).then(() => {
-                            notify(
-                              t("community.nowFriendsToast", { username: req.username }),
-                              "success",
-                            );
-                            return loadData();
-                          })
-                        }
-                      >
-                        {t("community.acceptBtn")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          void fetch(
-                            `/api/v1/community/users/${encodeURIComponent(req.userId)}/friend`,
-                            {
-                              method: "DELETE",
-                              credentials: "include",
-                            },
-                          ).then(() => loadData())
-                        }
-                      >
-                        {t("community.declineBtn")}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
               </CardContent>
             </Card>
           )}
@@ -620,8 +707,16 @@ export function CommunityPage() {
                         size="md"
                       />
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-ink group-hover:text-ink">
-                          {member.displayName ?? member.username}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-ink group-hover:text-ink">
+                            {member.displayName ?? member.username}
+                          </span>
+                          {member.isFriend && (
+                            <Badge variant="accent">{t("profile.mutualFriendsBadge")}</Badge>
+                          )}
+                          {!member.isFriend && member.isFollowedBy && (
+                            <Badge variant="neutral">{t("profile.followsYouBadge")}</Badge>
+                          )}
                         </div>
                         <div className="truncate text-xs text-ink-secondary">
                           @{member.username}
@@ -635,7 +730,7 @@ export function CommunityPage() {
                         variant={member.isFollowing ? "subtle" : "secondary"}
                         onClick={() =>
                           void (
-                            member.isFollowing
+                            member.isFollowing || member.followPending
                               ? apiClient.unfollowUser(member.id)
                               : apiClient.followUser(member.id)
                           ).then(() => loadData())
@@ -651,7 +746,9 @@ export function CommunityPage() {
                             <UserPlus className="h-3.5 w-3.5" />
                             {member.followPending
                               ? t("profile.requestedBtn")
-                              : t("profile.followBtn")}
+                              : member.isFollowedBy
+                                ? t("profile.followBackBtn")
+                                : t("profile.followBtn")}
                           </>
                         )}
                       </Button>

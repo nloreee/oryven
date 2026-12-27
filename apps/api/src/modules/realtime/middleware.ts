@@ -33,7 +33,10 @@ function classifyMutation(
         : method === "PATCH" || method === "PUT"
           ? "activity.updated"
           : "activity.created";
-    return { type, resources: ["activity", "library", "statistics", "upcoming", "media"] };
+    return {
+      type,
+      resources: ["activity", "library", "statistics", "upcoming", "media", "community"],
+    };
   }
   if (/^\/api\/v1\/tv\/[^/]+\/(?:seasons|episodes)\/[^/]+\/ignore/.test(path)) {
     return {
@@ -48,7 +51,7 @@ function classifyMutation(
         : method === "POST"
           ? "library.item.added"
           : "library.item.updated";
-    return { type, resources: ["library", "upcoming", "media", "calendar"] };
+    return { type, resources: ["library", "upcoming", "media", "calendar", "community"] };
   }
   if (path.startsWith("/api/v1/collections")) {
     const type: RealtimeEventType =
@@ -57,7 +60,7 @@ function classifyMutation(
         : method === "POST"
           ? "collection.created"
           : "collection.updated";
-    return { type, resources: ["collections"] };
+    return { type, resources: ["collections", "community"] };
   }
   if (path.startsWith("/api/v1/notifications") || path.startsWith("/api/v1/reminders")) {
     return { type: "notification.read", resources: ["notifications"] };

@@ -1011,16 +1011,6 @@ export class OryvenApiClient {
     );
   }
 
-  async requestFriend(userId: string): Promise<void> {
-    await this.request<void>(
-      `/api/v1/community/users/${encodeURIComponent(userId)}/friend`,
-      {
-        method: "POST",
-      },
-      false,
-    );
-  }
-
   async blockUser(userId: string): Promise<void> {
     await this.request<void>(
       `/api/v1/community/users/${encodeURIComponent(userId)}/block`,
@@ -1067,11 +1057,17 @@ export class OryvenApiClient {
 
   async getCommunityFeed(query?: {
     mode?: "chronological" | "ranked";
-    scope?: "following" | "discover";
+    scope?: "following" | "discover" | "friends";
+    kind?: "all" | "activity" | "review" | "library" | "collection";
+    limit?: number;
+    offset?: number;
   }): Promise<CommunityFeedResponse> {
     const params = new URLSearchParams();
     if (query?.mode) params.set("mode", query.mode);
     if (query?.scope) params.set("scope", query.scope);
+    if (query?.kind) params.set("kind", query.kind);
+    if (query?.limit !== undefined) params.set("limit", String(query.limit));
+    if (query?.offset !== undefined) params.set("offset", String(query.offset));
     const qs = params.toString();
     return this.request(`/api/v1/community/feed${qs ? `?${qs}` : ""}`);
   }
