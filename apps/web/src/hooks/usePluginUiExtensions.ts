@@ -1,5 +1,5 @@
 import type { DeclarativePluginUiDocument } from "@oryven/plugin-sdk";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 export interface PluginUiExtensionItem {
@@ -25,37 +25,105 @@ export interface PluginUiExtensionItem {
   adminOnly?: boolean;
 }
 
-export function usePluginUiExtensions(enabled = true) {
-  const [extensions, setExtensions] = useState<PluginUiExtensionItem[]>([]);
-  const [loading, setLoading] = useState(enabled);
+interface PluginUiExtensionsState {
+  items: PluginUiExtensionItem[];
+  loading: boolean;
+  loadedAt: number | null;
+}
 
-  const refresh = useCallback(async () => {
-    if (!enabled) {
-      setExtensions([]);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+const CACHE_TTL_MS = 60_000;
+
+let storeState: PluginUiExtensionsState = {
+  items: [],
+  loading: false,
+  loadedAt: null,
+};
+let inFlightFetch: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): PluginUiExtensionsState {
+  return storeState;
+}
+
+async function fetchPluginUiExtensions(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && storeState.loadedAt !== null && now - storeState.loadedAt < CACHE_TTL_MS) {
+    return;
+  }
+  if (inFlightFetch) {
+    return inFlightFetch;
+  }
+
+  storeState = { ...storeState, loading: storeState.loadedAt === null };
+  emit();
+
+  inFlightFetch = (async () => {
     try {
       const res = await fetch("/api/v1/plugins/ui-extensions", { credentials: "include" });
       if (res.ok) {
         const data = (await res.json()) as { items?: PluginUiExtensionItem[] };
-        setExtensions(Array.isArray(data.items) ? data.items : []);
+        storeState = {
+          items: Array.isArray(data.items) ? data.items : [],
+          loading: false,
+          loadedAt: Date.now(),
+        };
       } else {
-        setExtensions([]);
+        storeState = {
+          items: [],
+          loading: false,
+          loadedAt: Date.now(),
+        };
       }
+      emit();
     } catch {
-      setExtensions([]);
+      storeState = { ...storeState, loading: false };
+      emit();
     } finally {
-      setLoading(false);
+      inFlightFetch = null;
     }
-  }, [enabled]);
+  })();
+
+  return inFlightFetch;
+}
+
+export function invalidatePluginUiExtensions(): void {
+  storeState = { ...storeState, loadedAt: null };
+  if (listeners.size > 0) {
+    void fetchPluginUiExtensions(true);
+  }
+}
+
+export function usePluginUiExtensions(enabled = true) {
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    if (!enabled) return;
+    void fetchPluginUiExtensions(false);
+  }, [enabled]);
+
+  const refresh = useCallback(async () => {
+    if (!enabled) return;
+    await fetchPluginUiExtensions(true);
+  }, [enabled]);
 
   useRealtimeRefresh(["plugins"], refresh, enabled);
 
-  return { extensions, loading, refresh };
+  return {
+    extensions: enabled ? snapshot.items : [],
+    loading: enabled ? snapshot.loading : false,
+    refresh,
+  };
 }

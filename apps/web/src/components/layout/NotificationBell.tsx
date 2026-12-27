@@ -31,6 +31,34 @@ interface NotificationBellProps {
   onNavigate?: () => void;
 }
 
+let unreadCountCache: { count: number; loadedAt: number } | null = null;
+let unreadCountInFlight: Promise<number | null> | null = null;
+const UNREAD_COUNT_TTL_MS = 10_000;
+
+async function fetchSharedUnreadCount(force = false): Promise<number | null> {
+  if (!force && unreadCountCache && Date.now() - unreadCountCache.loadedAt < UNREAD_COUNT_TTL_MS) {
+    return unreadCountCache.count;
+  }
+  if (unreadCountInFlight) {
+    return unreadCountInFlight;
+  }
+  unreadCountInFlight = (async () => {
+    try {
+      const res = await fetch("/api/v1/notifications/unread-count", { credentials: "include" });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { unreadCount?: number };
+      const count = Number(data.unreadCount ?? 0);
+      unreadCountCache = { count, loadedAt: Date.now() };
+      return count;
+    } catch {
+      return null;
+    } finally {
+      unreadCountInFlight = null;
+    }
+  })();
+  return unreadCountInFlight;
+}
+
 export function NotificationBell({ variant = "default", onNavigate }: NotificationBellProps) {
   const { user } = useAuth();
   const { t, formatDate } = useI18n();
@@ -40,18 +68,16 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
   const [loading, setLoading] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const fetchUnread = useCallback(async () => {
-    if (!user) return;
-    try {
-      const res = await fetch("/api/v1/notifications/unread-count", { credentials: "include" });
-      if (res.ok) {
-        const data = (await res.json()) as { unreadCount?: number };
-        setUnreadCount(Number(data.unreadCount ?? 0));
+  const fetchUnread = useCallback(
+    async (force = false) => {
+      if (!user) return;
+      const count = await fetchSharedUnreadCount(force);
+      if (count !== null) {
+        setUnreadCount(count);
       }
-    } catch {
-      // Non-fatal
-    }
-  }, [user]);
+    },
+    [user],
+  );
 
   const fetchInbox = useCallback(async () => {
     if (!user) return;
@@ -82,7 +108,7 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
   useRealtimeRefresh(
     ["notifications"],
     useCallback(() => {
-      void fetchUnread();
+      void fetchUnread(true);
       if (open) {
         void fetchInbox();
       }
