@@ -16,7 +16,7 @@
     "@oryven/database": "workspace:*",
     "@oryven/plugin-sdk": "workspace:*",
     "@oryven/shared": "workspace:*",
-    "hono": "^5.0.3",
+    "hono": "^5.0.5",
     "drizzle-orm": "^0.45.4",
     "postgres": "^4.3.0",
     "openid-client": "^6.4.2",
