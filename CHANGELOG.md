@@ -21,8 +21,15 @@ Community social graph unification, expanded activity feed, media reminders UX p
 
 ### Performance, Rate Limiting & Design System (`#304`, `#309`)
 
-- **Rate Limiter & Client Fetch Optimization (`#304`):** Added per-session/token keying (`keyBy: "identity"`) so users behind the same reverse proxy/NAT do not share a single IP bucket (keeping strict IP keying on auth/bootstrap endpoints), added differentiated authenticated read bucket (`RATE_LIMIT_READ_MAX`, default `600`/min), added in-flight `GET` deduplication, short-lived `GET` cache (`2500ms` TTL, invalidated on mutations), and `429` `Retry-After` single-retry backoff in `@oryven/api-client`, plus shared stores for `usePluginUiExtensions` and `NotificationBell` unread counts.
+- **Rate Limiter & Client Fetch Optimization (`#304`):** Added verified per-session/token keying (`keyBy: "identity"`) so authenticated users behind the same reverse proxy/NAT do not share a single IP bucket while unverified/spoofed credentials always fall back to IP limits (keeping strict IP keying on auth/bootstrap endpoints), added differentiated authenticated read bucket (`RATE_LIMIT_READ_MAX`, default `600`/min), added in-flight `GET` deduplication, short-lived `GET` cache (`2500ms` TTL, invalidated on mutations and logout/account switches), and `429` `Retry-After` single-retry backoff in `@oryven/api-client`, plus shared stores for `usePluginUiExtensions` and `NotificationBell` unread counts with full cache reset on logout/session expiry.
 - **Native HTML Controls Audit (`#309`):** Added `RangeSlider` to `@oryven/ui`, fixed `Checkbox` native input hit-area for pointer/E2E reliability, and replaced all remaining native `<input>` controls and `window.confirm()` calls across `apps/web` with `@oryven/ui` components (`Input`, `Checkbox`, `RangeSlider`, `ConfirmDialog`, and custom file picker triggers).
+
+### Playback, RLS & Maintenance (`#322`, `#323`, `0047`)
+
+- **Rewatch Playback Progress & Watch History Alignment (`#322`):** Surfaced movie and TV episode rewatch playback progress on Home Continue Watching and detail views, aligned watch history row formatting, capped Home Continue Watching to 8 items while prioritizing active `in_progress` titles over rewatch cards, excluded `dropped` titles, and scoped the `Rewatch` label strictly to `completed` library entries.
+- **RLS Bypass Policy Alignment (`0047_fix_rls_bypass_value.sql`):** Aligned `user_notifications` and `user_tv_ignores` RLS policies (from `0039`/`0040`) to check `app.bypass_rls = 'on'` instead of `'true'` so background worker reminder delivery and cross-user social notifications succeed under the non-superuser `oryven_app` production role.
+- **Community Private Notes Protection:** Stripped personal `user_media.notes` and `media_activity.notes` from Community feed cards (`summary`) and public profile recent activity so private user notes are never exposed to other members.
+- **Dependency Updates (`#323`):** Consolidated Dependabot updates (`#313`, `#321`) and updated Dependabot configuration to target `develop`.
 
 ## [1.2.0] — 2026-12-26
 

@@ -70,6 +70,7 @@ export function CommunityPage() {
   const [feedScope, setFeedScope] = useState<CommunityFeedScope>("discover");
   const [feedKind, setFeedKind] = useState<CommunityFeedKindFilter>("all");
   const [feedItems, setFeedItems] = useState<CommunityFeedItem[]>([]);
+  const [feedRawOffset, setFeedRawOffset] = useState(0);
   const [feedHasMore, setFeedHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
@@ -108,6 +109,7 @@ export function CommunityPage() {
           offset: 0,
         });
         setFeedItems(res.items.filter((item) => item.kind !== "poll"));
+        setFeedRawOffset(res.items.length);
         setFeedHasMore(Boolean(res.hasMore));
       } else if (activeTab === "members") {
         const [membersRes, reqRes] = await Promise.all([
@@ -172,9 +174,10 @@ export function CommunityPage() {
         scope: feedScope,
         kind: feedKind,
         limit: 30,
-        offset: feedItems.length,
+        offset: feedRawOffset,
       });
       const nextItems = res.items.filter((item) => item.kind !== "poll");
+      setFeedRawOffset((prev) => prev + res.items.length);
       setFeedItems((prev) => {
         const seen = new Set(prev.map((i) => i.id));
         return [...prev, ...nextItems.filter((i) => !seen.has(i.id))];
@@ -466,7 +469,11 @@ export function CommunityPage() {
                                   ? t("profile.rewatchedLabel")
                                   : t("common.watched")
                                 : isLibrary
-                                  ? item.title.replace(item.mediaItem?.title ?? "", "").trim()
+                                  ? item.actionType === "completed"
+                                    ? t("community.actionCompleted")
+                                    : item.actionType === "started"
+                                      ? t("community.actionStarted")
+                                      : t("community.actionPlanned")
                                   : isCollection
                                     ? t("community.kindCollection")
                                     : t("community.reviewedLabel")}

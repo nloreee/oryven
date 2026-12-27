@@ -695,4 +695,70 @@ describe("Milestone 5 — Community, Privacy, Strict Reciprocal Block, Polls & M
     };
     expect(followingFeed.items.some((item) => item.targetId === bobReviewId)).toBe(true);
   });
+
+  it("never exposes private library or watch activity notes in community feed or public profiles", async () => {
+    const setupToken = await cleanDatabase();
+    const app = buildApp();
+
+    const alice = await loginAs(app, "m5_priv_alice", "alice_priv", setupToken);
+    const bob = await loginAs(app, "m5_priv_bob", "bob_priv");
+
+    const [media] = await withSystemBypassRls(ownerConn.db, (tx) =>
+      tx
+        .insert(mediaItems)
+        .values({ mediaType: "movie", title: "Private Notes Test Movie" })
+        .returning({ id: mediaItems.id }),
+    );
+    const mediaId = media?.id ?? "";
+    expect(mediaId).toBeTruthy();
+
+    // Alice adds a movie to her library with private notes and logs a watch with private notes
+    const libRes = await app.request("/api/v1/library", {
+      method: "POST",
+      headers: hdrs(alice.cookie),
+      body: JSON.stringify({
+        mediaItemId: mediaId,
+        status: "completed",
+        notes: "SECRET_LIBRARY_NOTE_DO_NOT_LEAK",
+      }),
+    });
+    expect(libRes.status).toBe(201);
+
+    const watchRes = await app.request("/api/v1/watches", {
+      method: "POST",
+      headers: hdrs(alice.cookie),
+      body: JSON.stringify({
+        mediaItemId: mediaId,
+        watchedAt: new Date().toISOString(),
+        notes: "SECRET_ACTIVITY_NOTE_DO_NOT_LEAK",
+      }),
+    });
+    expect(watchRes.status).toBe(201);
+
+    // Bob follows Alice so both activity and library updates are eligible
+    await app.request(`/api/v1/community/users/${alice.userId}/follow`, {
+      method: "POST",
+      headers: hdrs(bob.cookie, false),
+    });
+
+    // Check community feed (activity, library, and all)
+    for (const kind of ["all", "activity", "library"]) {
+      const feedRes = await app.request(`/api/v1/community/feed?scope=discover&kind=${kind}`, {
+        headers: { cookie: `oryven_session=${bob.cookie}` },
+      });
+      expect(feedRes.status).toBe(200);
+      const rawBody = await feedRes.text();
+      expect(rawBody).not.toContain("SECRET_LIBRARY_NOTE_DO_NOT_LEAK");
+      expect(rawBody).not.toContain("SECRET_ACTIVITY_NOTE_DO_NOT_LEAK");
+    }
+
+    // Check public profile recentActivity
+    const profileRes = await app.request("/api/v1/community/profiles/alice_priv", {
+      headers: { cookie: `oryven_session=${bob.cookie}` },
+    });
+    expect(profileRes.status).toBe(200);
+    const profileRaw = await profileRes.text();
+    expect(profileRaw).not.toContain("SECRET_LIBRARY_NOTE_DO_NOT_LEAK");
+    expect(profileRaw).not.toContain("SECRET_ACTIVITY_NOTE_DO_NOT_LEAK");
+  });
 });

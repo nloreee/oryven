@@ -62,6 +62,7 @@ function toPlaybackProgressDto(
     episodeNumber: number;
     name: string;
   } | null,
+  libraryStatus?: "planned" | "in_progress" | "completed" | "paused" | "dropped" | null,
 ) {
   return {
     id: row.id,
@@ -73,6 +74,7 @@ function toPlaybackProgressDto(
     progressPercent: row.progressPercent,
     ...(media ? { mediaItem: media } : {}),
     ...(episode !== undefined ? { episode } : {}),
+    ...(libraryStatus !== undefined ? { libraryStatus } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -477,10 +479,18 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
               episodeNumber: tvEpisodes.episodeNumber,
               name: tvEpisodes.name,
             },
+            libraryStatus: userMedia.status,
           })
           .from(userPlaybackProgress)
           .innerJoin(mediaItems, eq(userPlaybackProgress.mediaItemId, mediaItems.id))
           .leftJoin(tvEpisodes, eq(userPlaybackProgress.tvEpisodeId, tvEpisodes.id))
+          .leftJoin(
+            userMedia,
+            and(
+              eq(userMedia.userId, auth.user.id),
+              eq(userMedia.mediaItemId, userPlaybackProgress.mediaItemId),
+            ),
+          )
           .where(and(...filters))
           .orderBy(desc(userPlaybackProgress.updatedAt))
           .limit(100);
@@ -511,7 +521,12 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
           const localizedEp = row.episode?.id
             ? { ...row.episode, name: epLoc?.name || row.episode.name }
             : null;
-          return toPlaybackProgressDto(row.progress, localizedMedia, localizedEp);
+          return toPlaybackProgressDto(
+            row.progress,
+            localizedMedia,
+            localizedEp,
+            row.libraryStatus ?? null,
+          );
         });
       });
 
@@ -579,11 +594,15 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
 
         const durationSeconds =
           input.durationSeconds && input.durationSeconds > 0 ? input.durationSeconds : null;
+        const clampedPositionSeconds =
+          durationSeconds !== null
+            ? Math.min(input.positionSeconds, durationSeconds)
+            : input.positionSeconds;
         const computedPercent =
           durationSeconds && durationSeconds > 0
             ? Math.min(
                 100,
-                Math.max(0, Math.round((input.positionSeconds / durationSeconds) * 100)),
+                Math.max(0, Math.round((clampedPositionSeconds / durationSeconds) * 100)),
               )
             : Math.min(100, Math.max(0, input.progressPercent ?? 0));
 
@@ -611,7 +630,7 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
           const [updated] = await tx
             .update(userPlaybackProgress)
             .set({
-              positionSeconds: input.positionSeconds,
+              positionSeconds: clampedPositionSeconds,
               durationSeconds,
               progressPercent: computedPercent,
               updatedAt: now,
@@ -631,7 +650,7 @@ export function registerActivityRoutes(app: OpenAPIHono<AppEnv>, deps: ActivityR
               userId: auth.user.id,
               mediaItemId: input.mediaItemId,
               tvEpisodeId,
-              positionSeconds: input.positionSeconds,
+              positionSeconds: clampedPositionSeconds,
               durationSeconds,
               progressPercent: computedPercent,
               createdAt: now,

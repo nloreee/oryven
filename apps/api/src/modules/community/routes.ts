@@ -658,7 +658,8 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
           posterUrl: row.media.posterUrl,
           watchedAt: row.activity.watchedAt ? row.activity.watchedAt.toISOString() : null,
           isRewatch: row.activity.isRewatch,
-          notes: row.activity.notes,
+          // Personal watch notes are private and must never be exposed on community profiles
+          notes: null,
         })),
         reviews: visibleReviews.map((row) => ({
           id: row.review.id,
@@ -2019,7 +2020,8 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
               : null,
           author: row.author,
           title: `${row.activity.isRewatch ? "Rewatched" : "Watched"} ${row.media.title}${episodeSuffix}`,
-          summary: row.activity.notes,
+          // Personal watch notes are private and must never be published in the community feed
+          summary: null,
           mediaItem: row.media,
           episode: episodeInfo,
           rating: null,
@@ -2119,7 +2121,8 @@ export function registerCommunityRoutes(app: OpenAPIHono<AppEnv>, deps: Communit
           rankReason: mode === "ranked" ? "Recent library update" : null,
           author: row.author,
           title: `${verb} ${row.media.title}`,
-          summary: row.entry.notes,
+          // Personal library notes are private and must never be published in the community feed
+          summary: null,
           mediaItem: row.media,
           episode: null,
           rating: row.entry.rating !== null ? Number(row.entry.rating) : null,
