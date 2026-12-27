@@ -2,6 +2,24 @@
 
 All notable changes to Oryven will be documented in this file.
 
+## [1.2.2] — 2026-12-27
+
+Critical privacy, PostgreSQL RLS, and rate-limiter security fixes, rewatch playback progress improvements, cross-user UI cache resets, and `@oryven/ui` / i18n polish.
+
+### Security, Privacy & RLS (`#324`, `0047`)
+
+- **Community Private Notes Protection (`#324`):** Stripped personal `user_media.notes` and `media_activity.notes` from Community feed cards (`summary`) and public profile recent activity so private user notes are never exposed to other members.
+- **RLS Bypass Policy Alignment (`#324`, `0047_fix_rls_bypass_value.sql`):** Aligned `user_notifications` and `user_tv_ignores` RLS policies (from `0039`/`0040`) to check `app.bypass_rls = 'on'` instead of `'true'` so background worker reminder delivery and cross-user social notifications succeed under the non-superuser `oryven_app` production role.
+  - **Upgrade note:** Always take a full PostgreSQL backup before upgrading. Migration `0047_fix_rls_bypass_value.sql` updates RLS policies on `user_notifications` and `user_tv_ignores` only (no data mutation).
+- **Verified Global Rate Limiter Identity (`#324`):** Required server-side token verification (`authService.authenticateToken`, short-lived valid-token cache + IP-exhaustion DB flood guard) before assigning identity-scoped rate-limit buckets or elevated authenticated read/import limits; spoofed or unverified cookies/Bearer headers always fall back to the IP default bucket.
+- **Cross-User UI Cache Reset (`#324`):** Added generation-guarded cache resets for active reminders, plugin UI extensions, `NotificationBell` unread counts, and `@oryven/api-client` GET cache on logout, logout-all, session expiry, and account switches without full page reload, and scoped GET cache keys by path + effective locale + `Authorization` header.
+
+### Playback, Reminders & Polish (`#322`, `#323`, `#324`)
+
+- **Rewatch Playback Progress & Watch History Alignment (`#322`, `#324`):** Surfaced movie and TV episode rewatch playback progress on Home Continue Watching and detail views, aligned watch history row formatting, capped Home Continue Watching to 8 items while prioritizing active `in_progress` titles over rewatch cards, excluded `dropped` titles, scoped the `Rewatch` label strictly to `completed` library entries, and clamped `positionSeconds` to `durationSeconds` in `PUT /api/v1/watches/progress`.
+- **Reminders & UI Polish (`#324`):** Warned users in `CreateReminderModal` when saving from Next Up / episode scope replaces an existing active media/season reminder, preserved omitted `channelId`/`note` fields on reminder upsert (`POST /api/v1/reminders`), added reminder action with automatic AniList import to Discover Anime context menus, replaced the 2 remaining native `<select>` elements in `@oryven/ui` `DatePicker` with accessible custom listbox dropdowns, localized Community library feed verbs and Public Profile follow/unfollow toasts in EN/IT, fixed `CommunityPage` load-more offset when polls are filtered, and added a 2.5s fail-fast timeout to `/health` and `/ready` DB probes.
+- **Dependency Updates (`#323`):** Consolidated Dependabot updates (`#313`, `#321`) and updated Dependabot configuration to target `develop`.
+
 ## [1.2.1] — 2026-12-27
 
 Community social graph unification, expanded activity feed, media reminders UX polish, rate-limit & client fetch performance improvements, and `@oryven/ui` native control audit.
@@ -21,15 +39,8 @@ Community social graph unification, expanded activity feed, media reminders UX p
 
 ### Performance, Rate Limiting & Design System (`#304`, `#309`)
 
-- **Rate Limiter & Client Fetch Optimization (`#304`):** Added verified per-session/token keying (`keyBy: "identity"`) so authenticated users behind the same reverse proxy/NAT do not share a single IP bucket while unverified/spoofed credentials always fall back to IP limits (keeping strict IP keying on auth/bootstrap endpoints), added differentiated authenticated read bucket (`RATE_LIMIT_READ_MAX`, default `600`/min), added in-flight `GET` deduplication, short-lived `GET` cache (`2500ms` TTL, invalidated on mutations and logout/account switches), and `429` `Retry-After` single-retry backoff in `@oryven/api-client`, plus shared stores for `usePluginUiExtensions` and `NotificationBell` unread counts with full cache reset on logout/session expiry.
+- **Rate Limiter & Client Fetch Optimization (`#304`):** Added per-session/token keying (`keyBy: "identity"`) so users behind the same reverse proxy/NAT do not share a single IP bucket (keeping strict IP keying on auth/bootstrap endpoints), added differentiated authenticated read bucket (`RATE_LIMIT_READ_MAX`, default `600`/min), added in-flight `GET` deduplication, short-lived `GET` cache (`2500ms` TTL, invalidated on mutations), and `429` `Retry-After` single-retry backoff in `@oryven/api-client`, plus shared stores for `usePluginUiExtensions` and `NotificationBell` unread counts.
 - **Native HTML Controls Audit (`#309`):** Added `RangeSlider` to `@oryven/ui`, fixed `Checkbox` native input hit-area for pointer/E2E reliability, and replaced all remaining native `<input>` controls and `window.confirm()` calls across `apps/web` with `@oryven/ui` components (`Input`, `Checkbox`, `RangeSlider`, `ConfirmDialog`, and custom file picker triggers).
-
-### Playback, RLS & Maintenance (`#322`, `#323`, `0047`)
-
-- **Rewatch Playback Progress & Watch History Alignment (`#322`):** Surfaced movie and TV episode rewatch playback progress on Home Continue Watching and detail views, aligned watch history row formatting, capped Home Continue Watching to 8 items while prioritizing active `in_progress` titles over rewatch cards, excluded `dropped` titles, and scoped the `Rewatch` label strictly to `completed` library entries.
-- **RLS Bypass Policy Alignment (`0047_fix_rls_bypass_value.sql`):** Aligned `user_notifications` and `user_tv_ignores` RLS policies (from `0039`/`0040`) to check `app.bypass_rls = 'on'` instead of `'true'` so background worker reminder delivery and cross-user social notifications succeed under the non-superuser `oryven_app` production role.
-- **Community Private Notes Protection:** Stripped personal `user_media.notes` and `media_activity.notes` from Community feed cards (`summary`) and public profile recent activity so private user notes are never exposed to other members.
-- **Dependency Updates (`#323`):** Consolidated Dependabot updates (`#313`, `#321`) and updated Dependabot configuration to target `develop`.
 
 ## [1.2.0] — 2026-12-26
 
