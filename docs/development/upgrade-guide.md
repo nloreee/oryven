@@ -1,24 +1,24 @@
-# Oryven Upgrade Guide (`v1.2.1` → `v1.2.2`)
+# Oryven Upgrade Guide (`v1.2.2` → `v1.2.3`)
 
-This guide explains how to upgrade an existing self-hosted Oryven Docker Compose deployment to **`v1.2.2`** safely without losing data.
+This guide explains how to upgrade an existing self-hosted Oryven Docker Compose deployment to **`v1.2.3`** safely without losing data.
 
 ## 1. Before You Upgrade
 
-1. **Back up PostgreSQL first (recommended before `v1.2.2`, mandatory if upgrading from `v1.2.0` or earlier)** using the built-in script or `pg_dump`:
+1. **Back up PostgreSQL first (recommended before `v1.2.3`, mandatory if upgrading from `v1.2.0` or earlier)** using the built-in script or `pg_dump`:
 
    ```sh
    ./infrastructure/scripts/backup-db.sh
    ```
 
-   > **Important (`0046_unify_follow_friendships.sql` & `0047_fix_rls_bypass_value.sql`):** Upgrading from `v1.2.1` applies `0047_fix_rls_bypass_value.sql` (RLS policy alignment on `user_notifications` and `user_tv_ignores`, no data mutation). If upgrading from `v1.2.0` or earlier, `0046_unify_follow_friendships.sql` also migrates `user_friendships` into bidirectional `user_follows` and sets `auto_publish_activity` default to `true`. Always take a full PostgreSQL backup before upgrading.
+   > **Important (`0046_unify_follow_friendships.sql` & `0047_fix_rls_bypass_value.sql`):** Upgrading from `v1.2.2` requires no new database migrations. If upgrading from `v1.2.1`, `0047_fix_rls_bypass_value.sql` aligns RLS policies on `user_notifications` and `user_tv_ignores` (no data mutation). If upgrading from `v1.2.0` or earlier, `0046_unify_follow_friendships.sql` also migrates `user_friendships` into bidirectional `user_follows` and sets `auto_publish_activity` default to `true`. Always take a full PostgreSQL backup before upgrading.
 
    _(The script defaults to container `oryven_postgres`; override with `ORYVEN_POSTGRES_CONTAINER` if needed.)_
 2. **Never run `docker compose down -v`** during an upgrade, as `-v` deletes the `postgres-data` and `storage-data` volumes.
 3. **Preserve your `.env` file** (`OIDC_*`, `POSTGRES_*`, `TMDB_API_KEY`, `APP_URL`, `CORS_ORIGIN`, `ORYVEN_VERSION`).
 
-## 2. Database Migrations Included in `v1.2.2`
+## 2. Database Migrations Included in `v1.2.3`
 
-Running `docker compose up -d --build` (or `docker compose -f docker-compose.prod.yml up -d`) automatically executes the `oryven_migrate` service before `oryven_api` and `oryven_worker` start. It applies all pending Drizzle SQL migrations (`0047` when upgrading from `v1.2.1`, `0046`–`0047` from `v1.2.0`, or `0000`–`0047` on a fresh database), including:
+Running `docker compose up -d --build` (or `docker compose -f docker-compose.prod.yml up -d`) automatically executes the `oryven_migrate` service before `oryven_api` and `oryven_worker` start. No new SQL migrations were added in `v1.2.3`; it applies all pending Drizzle SQL migrations (`0047` when upgrading from `v1.2.1`, `0046`–`0047` from `v1.2.0`, or `0000`–`0047` on a fresh database), including:
 
 - `0047_fix_rls_bypass_value.sql` — Aligns `user_notifications` and `user_tv_ignores` RLS policies to check `app.bypass_rls = 'on'` so worker reminder delivery and social notifications succeed under the non-superuser `oryven_app` role.
 - _(If upgrading from `v1.2.0`)_ `0046_unify_follow_friendships.sql` — Unifies accepted friendships into bidirectional `user_follows`, migrates pending friend requests into follows, and defaults `auto_publish_activity` to `true`.
@@ -29,7 +29,7 @@ Running `docker compose up -d --build` (or `docker compose -f docker-compose.pro
 ### Pre-built GHCR images (`docker-compose.prod.yml` / Portainer)
 
 ```sh
-# Update ORYVEN_VERSION in .env (e.g., ORYVEN_VERSION=1.2.2)
+# Update ORYVEN_VERSION in .env (e.g., ORYVEN_VERSION=1.2.3)
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -54,7 +54,7 @@ Confirm that:
 
 - `oryven_migrate` exited with code `0`.
 - `oryven_postgres`, `oryven_api`, `oryven_worker`, and `oryven_web` are healthy.
-- `GET /api/v1/system` reports `"version": "1.2.2"`.
+- `GET /api/v1/system` reports `"version": "1.2.3"`.
 
 ## 4. Rollback
 
