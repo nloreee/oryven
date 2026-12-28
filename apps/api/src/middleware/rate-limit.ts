@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ApiErrorResponse } from "@oryven/shared";
 import type { MiddlewareHandler } from "hono";
+import { extractClientIp } from "../lib/client-ip.ts";
 
 interface RateLimitBucket {
   count: number;
@@ -116,10 +117,7 @@ export function createRateLimitMiddleware(options: RateLimitOptions): Middleware
       }
     }
 
-    const ipKey =
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
-      c.req.header("x-real-ip") ||
-      "local";
+    const ipKey = extractClientIp(c) ?? "local";
 
     const rawToken = extractCandidateToken(
       c.req.header("authorization"),

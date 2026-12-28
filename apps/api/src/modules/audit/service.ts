@@ -2,6 +2,7 @@ import type { Logger } from "@oryven/config";
 import { type OryvenDatabase, systemAuditLogs } from "@oryven/database";
 import { and, count, desc, eq, gte, ilike, lt, lte, or, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
+import { extractClientIp } from "../../lib/client-ip.ts";
 import type { AppEnv } from "../../types.ts";
 
 export type AuditLogType = "audit" | "system";
@@ -105,14 +106,7 @@ export function sanitizeLogMetadata(metadata?: Record<string, unknown>): Record<
 }
 
 export function extractRequestIp(c: Context<AppEnv>): string | null {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first.slice(0, 64);
-  }
-  const realIp = c.req.header("x-real-ip")?.trim();
-  if (realIp) return realIp.slice(0, 64);
-  return null;
+  return extractClientIp(c);
 }
 
 export interface RecordLogInput {

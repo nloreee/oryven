@@ -39,6 +39,7 @@ import {
 import { RESERVED_USERNAMES } from "@oryven/shared";
 import { and, desc, eq, like, ne, sql } from "drizzle-orm";
 import type { Context } from "hono";
+import { extractClientIp } from "../../lib/client-ip.ts";
 import type { AppEnv } from "../../types.ts";
 import { generateRandomToken, sha256Hex } from "../auth/crypto.ts";
 import { loadCalendarItems } from "../calendar/routes.ts";
@@ -1179,8 +1180,7 @@ export async function dispatchPluginCustomRoute(params: {
   const sessionCookieName = params.sessionCookieName ?? "oryven_session";
   const sessionCookieSecure = params.sessionCookieSecure ?? false;
   const sessionTtlSeconds = params.sessionTtlSeconds ?? DEFAULT_PLUGIN_SESSION_TTL_SECONDS;
-  const requestIp =
-    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? c.req.header("x-real-ip") ?? null;
+  const requestIp = extractClientIp(c);
 
   let userPreferredLocale: string | null = null;
   if (effectiveUserId) {
