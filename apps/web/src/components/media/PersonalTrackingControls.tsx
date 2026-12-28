@@ -312,7 +312,7 @@ export function CompactPersonalControls({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-1">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((val) => {
             const active = roundedRating === val;
             const filled = roundedRating !== null && val <= roundedRating;
@@ -325,7 +325,7 @@ export function CompactPersonalControls({
                 aria-pressed={active}
                 onClick={() => void onSaveRating(active ? null : val)}
                 className={cn(
-                  "inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7 sm:w-7",
+                  "inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg border text-xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7 sm:w-7",
                   active
                     ? "border-state-amber/60 bg-state-amber/20 text-ink"
                     : filled
@@ -344,7 +344,7 @@ export function CompactPersonalControls({
               aria-label={t("detail.clearRating")}
               title={t("detail.clearRating")}
               onClick={() => void onSaveRating(null)}
-              className="ml-0.5 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-ink/[0.08] hover:text-ink sm:h-7 sm:w-7"
+              className="ml-0.5 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-ink/[0.08] hover:text-ink sm:h-7 sm:w-7"
             >
               <X className="h-3.5 w-3.5" />
             </button>

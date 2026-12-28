@@ -87,7 +87,7 @@ export function CollectionsPage() {
       setVisibility("private");
       setCreateOpen(false);
       notify(t("collections.createdNamedToast", { name: created.name }), "success");
-      await loadCollections(true);
+      navigate(`/collections/${created.id}`);
     } catch (err) {
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();

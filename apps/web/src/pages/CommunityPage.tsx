@@ -17,6 +17,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  ContextMenu,
   DropdownItem,
   DropdownMenu,
   DropdownSeparator,
@@ -31,7 +32,11 @@ import {
   Activity,
   AlertCircle,
   Ban,
+  Bell,
+  BellRing,
   BookOpen,
+  Copy,
+  ExternalLink,
   Eye,
   Flag,
   FolderOpen,
@@ -48,11 +53,14 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ReportDialog } from "../components/community/ReportDialog.tsx";
+import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { formatDisplayDate, formatEpisodeCode, mediaDetailPath } from "../lib/media.ts";
@@ -64,6 +72,13 @@ export function CommunityPage() {
   const { markSessionExpired } = useAuth();
   const { t, formatNumber, formatApiError } = useI18n();
   const { notify } = useToast();
+  const navigate = useNavigate();
+  const { hasReminderForMedia } = useActiveReminders();
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string;
+    mediaType: "movie" | "tv_show";
+    title: string;
+  } | null>(null);
 
   const [activeTab, setActiveTab] = useState<CommunityTab>("feed");
   const [feedMode, setFeedMode] = useState<"chronological" | "ranked">("chronological");
@@ -76,6 +91,7 @@ export function CommunityPage() {
   const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
   const [members, setMembers] = useState<CommunityMemberSummary[]>([]);
   const [memberQuery, setMemberQuery] = useState("");
+  const [debouncedMemberQuery, setDebouncedMemberQuery] = useState("");
   const [requests, setRequests] = useState<{
     followRequests: Array<{
       id: string;
@@ -96,60 +112,72 @@ export function CommunityPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      if (activeTab === "feed") {
-        const res = await apiClient.getCommunityFeed({
-          mode: feedMode,
-          scope: feedScope,
-          kind: feedKind,
-          limit: 30,
-          offset: 0,
-        });
-        setFeedItems(res.items.filter((item) => item.kind !== "poll"));
-        setFeedRawOffset(res.items.length);
-        setFeedHasMore(Boolean(res.hasMore));
-      } else if (activeTab === "members") {
-        const [membersRes, reqRes] = await Promise.all([
-          apiClient.listCommunityMembers(memberQuery.trim() || undefined),
-          fetch("/api/v1/community/requests", { credentials: "include" })
-            .then((r) => (r.ok ? r.json() : { followRequests: [] }))
-            .catch(() => ({ followRequests: [] })),
-        ]);
-        setMembers(membersRes.items);
-        setRequests(
-          reqRes as {
-            followRequests: Array<{
-              id: string;
-              userId: string;
-              username: string;
-              displayName: string | null;
-              avatarUrl: string | null;
-            }>;
-          },
-        );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedMemberQuery(memberQuery.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [memberQuery]);
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
       }
-    } catch (err) {
-      if (err instanceof OryvenApiError && err.status === 401) {
-        markSessionExpired();
-        return;
+      setError(null);
+      try {
+        if (activeTab === "feed") {
+          const res = await apiClient.getCommunityFeed({
+            mode: feedMode,
+            scope: feedScope,
+            kind: feedKind,
+            limit: 30,
+            offset: 0,
+          });
+          setFeedItems(res.items.filter((item) => item.kind !== "poll"));
+          setFeedRawOffset(res.items.length);
+          setFeedHasMore(Boolean(res.hasMore));
+        } else if (activeTab === "members") {
+          const [membersRes, reqRes] = await Promise.all([
+            apiClient.listCommunityMembers(debouncedMemberQuery || undefined),
+            fetch("/api/v1/community/requests", { credentials: "include" })
+              .then((r) => (r.ok ? r.json() : { followRequests: [] }))
+              .catch(() => ({ followRequests: [] })),
+          ]);
+          setMembers(membersRes.items);
+          setRequests(
+            reqRes as {
+              followRequests: Array<{
+                id: string;
+                userId: string;
+                username: string;
+                displayName: string | null;
+                avatarUrl: string | null;
+              }>;
+            },
+          );
+        }
+      } catch (err) {
+        if (err instanceof OryvenApiError && err.status === 401) {
+          markSessionExpired();
+          return;
+        }
+        setError(formatApiError(err, t("community.loadFailed")));
+      } finally {
+        setLoading(false);
       }
-      setError(formatApiError(err, t("community.loadFailed")));
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    activeTab,
-    feedMode,
-    feedScope,
-    feedKind,
-    memberQuery,
-    markSessionExpired,
-    t,
-    formatApiError,
-  ]);
+    },
+    [
+      activeTab,
+      feedMode,
+      feedScope,
+      feedKind,
+      debouncedMemberQuery,
+      markSessionExpired,
+      t,
+      formatApiError,
+    ],
+  );
 
   useEffect(() => {
     void loadData();
@@ -159,11 +187,68 @@ export function CommunityPage() {
     ["community"],
     useCallback(() => {
       if (activeTab === "feed") {
-        void loadData();
+        void loadData(true);
       }
     }, [activeTab, loadData]),
     activeTab === "feed",
   );
+
+  const handleOptimisticToggleLike = async (item: CommunityFeedItem) => {
+    const isCollection = item.kind === "collection";
+    const wasLiked = Boolean(item.myReactions?.includes("like"));
+    const prevItems = feedItems;
+    setFeedItems((prev) =>
+      prev.map((fi) => {
+        if (fi.id !== item.id) return fi;
+        const currentReactions = fi.myReactions ?? [];
+        return {
+          ...fi,
+          reactionCount: Math.max(0, fi.reactionCount + (wasLiked ? -1 : 1)),
+          myReactions: wasLiked
+            ? currentReactions.filter((r) => r !== "like")
+            : [...currentReactions, "like"],
+        };
+      }),
+    );
+    try {
+      await apiClient.toggleReaction({
+        targetType: isCollection ? "collection" : "review",
+        targetId: item.targetId,
+        reaction: "like",
+      });
+    } catch {
+      setFeedItems(prevItems);
+      notify(t("community.reactionFailed"), "error");
+    }
+  };
+
+  const handleOptimisticFollowToggle = async (member: CommunityMemberSummary) => {
+    const prevMembers = members;
+    const isCurrentlyFollowingOrPending = Boolean(member.isFollowing || member.followPending);
+    setMembers((prev) =>
+      prev.map((m) =>
+        m.id === member.id
+          ? {
+              ...m,
+              isFollowing: !isCurrentlyFollowingOrPending,
+              followPending: false,
+              isFriend: !isCurrentlyFollowingOrPending && m.isFollowedBy,
+            }
+          : m,
+      ),
+    );
+    try {
+      if (isCurrentlyFollowingOrPending) {
+        await apiClient.unfollowUser(member.id);
+      } else {
+        await apiClient.followUser(member.id);
+      }
+      void loadData(true);
+    } catch (err) {
+      setMembers(prevMembers);
+      notify(formatApiError(err, t("profile.actionFailed")), "error");
+    }
+  };
 
   const handleLoadMore = async () => {
     if (loadingMore || !feedHasMore) return;
@@ -415,99 +500,156 @@ export function CommunityPage() {
                       </div>
 
                       {/* Body: Media Artwork + Context */}
-                      <div className="flex items-start gap-3.5 rounded-xl border border-ink/[0.07] bg-canvas/50 p-3">
-                        {item.mediaItem && (
-                          <Link
-                            to={mediaHref ?? "#"}
-                            className="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-surface-elevated"
-                          >
-                            {item.mediaItem.posterUrl ? (
-                              <img
-                                src={item.mediaItem.posterUrl}
-                                alt={item.mediaItem.title}
-                                loading="lazy"
-                                decoding="async"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full items-center justify-center text-[10px] text-ink-muted">
-                                —
-                              </div>
-                            )}
-                          </Link>
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const mediaBlock = (
+                          <div className="flex items-start gap-3.5 rounded-xl border border-ink/[0.07] bg-canvas/50 p-3">
                             {item.mediaItem && (
-                              <Badge variant="neutral">
-                                {item.mediaItem.mediaType === "tv_show"
-                                  ? t("common.tvShow")
-                                  : t("common.movie")}
-                              </Badge>
-                            )}
-                            {item.episode && (
-                              <Badge variant="accent">
-                                {formatEpisodeCode(
-                                  item.episode.seasonNumber,
-                                  item.episode.episodeNumber,
-                                )}
-                                {item.episode.name ? ` · ${item.episode.name}` : ""}
-                              </Badge>
-                            )}
-                            {isCollection &&
-                              item.collectionItemCount !== null &&
-                              item.collectionItemCount !== undefined && (
-                                <Badge variant="neutral">
-                                  {t("community.collectionItemCount", {
-                                    count: item.collectionItemCount,
-                                  })}
-                                </Badge>
-                              )}
-                            <span className="text-xs font-medium text-ink-secondary">
-                              {isAutoActivity
-                                ? item.actionType === "rewatched"
-                                  ? t("profile.rewatchedLabel")
-                                  : t("common.watched")
-                                : isLibrary
-                                  ? item.actionType === "completed"
-                                    ? t("community.actionCompleted")
-                                    : item.actionType === "started"
-                                      ? t("community.actionStarted")
-                                      : t("community.actionPlanned")
-                                  : isCollection
-                                    ? t("community.kindCollection")
-                                    : t("community.reviewedLabel")}
-                            </span>
-                          </div>
-                          <div className="text-sm font-semibold text-ink">
-                            {mediaHref ? (
-                              <Link to={mediaHref} className="hover:text-accent-hover">
-                                {item.mediaItem ? item.mediaItem.title : item.title}
-                              </Link>
-                            ) : (
-                              item.title
-                            )}
-                          </div>
-                          {item.summary &&
-                            (spoilerHidden ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="subtle"
-                                onClick={() =>
-                                  setRevealedSpoilers((prev) => ({ ...prev, [item.id]: true }))
-                                }
+                              <Link
+                                to={mediaHref ?? "#"}
+                                className="h-20 w-14 shrink-0 overflow-hidden rounded-lg bg-surface-elevated"
                               >
-                                <Eye className="h-3.5 w-3.5" />
-                                {t("community.spoilerHidden")}
-                              </Button>
-                            ) : (
-                              <p className="line-clamp-3 text-xs leading-relaxed text-ink-subtle">
-                                {item.summary}
-                              </p>
-                            ))}
-                        </div>
-                      </div>
+                                {item.mediaItem.posterUrl ? (
+                                  <img
+                                    src={item.mediaItem.posterUrl}
+                                    alt={item.mediaItem.title}
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full items-center justify-center text-[10px] text-ink-muted">
+                                    —
+                                  </div>
+                                )}
+                              </Link>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {item.mediaItem && (
+                                  <Badge variant="neutral">
+                                    {item.mediaItem.mediaType === "tv_show"
+                                      ? t("common.tvShow")
+                                      : t("common.movie")}
+                                  </Badge>
+                                )}
+                                {item.episode && (
+                                  <Badge variant="accent">
+                                    {formatEpisodeCode(
+                                      item.episode.seasonNumber,
+                                      item.episode.episodeNumber,
+                                    )}
+                                    {item.episode.name ? ` · ${item.episode.name}` : ""}
+                                  </Badge>
+                                )}
+                                {isCollection &&
+                                  item.collectionItemCount !== null &&
+                                  item.collectionItemCount !== undefined && (
+                                    <Badge variant="neutral">
+                                      {t("community.collectionItemCount", {
+                                        count: item.collectionItemCount,
+                                      })}
+                                    </Badge>
+                                  )}
+                                <span className="text-xs font-medium text-ink-secondary">
+                                  {isAutoActivity
+                                    ? item.actionType === "rewatched"
+                                      ? t("profile.rewatchedLabel")
+                                      : t("common.watched")
+                                    : isLibrary
+                                      ? item.actionType === "completed"
+                                        ? t("community.actionCompleted")
+                                        : item.actionType === "started"
+                                          ? t("community.actionStarted")
+                                          : t("community.actionPlanned")
+                                      : isCollection
+                                        ? t("community.kindCollection")
+                                        : t("community.reviewedLabel")}
+                                </span>
+                              </div>
+                              <div className="text-sm font-semibold text-ink">
+                                {mediaHref ? (
+                                  <Link to={mediaHref} className="hover:text-accent-hover">
+                                    {item.mediaItem ? item.mediaItem.title : item.title}
+                                  </Link>
+                                ) : (
+                                  item.title
+                                )}
+                              </div>
+                              {item.summary &&
+                                (spoilerHidden ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="subtle"
+                                    onClick={() =>
+                                      setRevealedSpoilers((prev) => ({ ...prev, [item.id]: true }))
+                                    }
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    {t("community.spoilerHidden")}
+                                  </Button>
+                                ) : (
+                                  <p className="line-clamp-3 text-xs leading-relaxed text-ink-subtle">
+                                    {item.summary}
+                                  </p>
+                                ))}
+                            </div>
+                          </div>
+                        );
+
+                        if (!item.mediaItem || !mediaHref) {
+                          return mediaBlock;
+                        }
+
+                        const feedMedia = item.mediaItem;
+                        const hasRem = hasReminderForMedia(feedMedia.id);
+                        return (
+                          <ContextMenu
+                            title={feedMedia.title}
+                            cancelLabel={t("common.cancel")}
+                            items={[
+                              {
+                                id: "open",
+                                label: t("common.openDetails"),
+                                icon: <ExternalLink className="h-3.5 w-3.5" />,
+                                onSelect: () => navigate(mediaHref),
+                              },
+                              {
+                                id: "reminder",
+                                label: hasRem
+                                  ? t("reminders.editReminderMenu")
+                                  : t("reminders.setReminderMenu"),
+                                icon: hasRem ? (
+                                  <BellRing className="h-3.5 w-3.5 text-accent" />
+                                ) : (
+                                  <Bell className="h-3.5 w-3.5" />
+                                ),
+                                onSelect: () =>
+                                  setReminderTarget({
+                                    mediaItemId: feedMedia.id,
+                                    mediaType:
+                                      feedMedia.mediaType === "tv_show" ? "tv_show" : "movie",
+                                    title: feedMedia.title,
+                                  }),
+                              },
+                              {
+                                id: "copy",
+                                label: t("common.copyLink"),
+                                icon: <Copy className="h-3.5 w-3.5" />,
+                                separatorBefore: true,
+                                onSelect: () => {
+                                  void navigator.clipboard?.writeText(
+                                    `${window.location.origin}${mediaHref}`,
+                                  );
+                                  notify(t("common.linkCopied"), "info");
+                                },
+                              },
+                            ]}
+                          >
+                            {mediaBlock}
+                          </ContextMenu>
+                        );
+                      })()}
 
                       {/* Feed Interactions */}
                       {isInteractive && (
@@ -520,16 +662,7 @@ export function CommunityPage() {
                               aria-label={t("community.likeReviewAria", {
                                 count: item.reactionCount,
                               })}
-                              onClick={() =>
-                                void apiClient
-                                  .toggleReaction({
-                                    targetType: isCollection ? "collection" : "review",
-                                    targetId: item.targetId,
-                                    reaction: "like",
-                                  })
-                                  .then(() => loadData())
-                                  .catch(() => notify(t("community.reactionFailed"), "error"))
-                              }
+                              onClick={() => void handleOptimisticToggleLike(item)}
                             >
                               <Heart
                                 aria-hidden="true"
@@ -627,15 +760,28 @@ export function CommunityPage() {
       {activeTab === "members" && (
         <div className="space-y-4">
           <div className="relative max-w-md">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-ink-muted" />
             <Input
               type="search"
               value={memberQuery}
               onChange={(e) => setMemberQuery(e.target.value)}
               placeholder={t("community.findMembersPlaceholder")}
               aria-label={t("community.findMembersPlaceholder")}
-              className="pl-10"
+              className="pr-10 pl-10"
             />
+            {memberQuery && (
+              <button
+                type="button"
+                aria-label={t("common.clearSearch")}
+                onClick={() => {
+                  setMemberQuery("");
+                  setDebouncedMemberQuery("");
+                }}
+                className="absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-ink-muted hover:bg-ink/[0.07] hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           {/* Incoming Follow Requests Inbox (private accounts) */}
@@ -735,13 +881,7 @@ export function CommunityPage() {
                       <Button
                         size="sm"
                         variant={member.isFollowing ? "subtle" : "secondary"}
-                        onClick={() =>
-                          void (
-                            member.isFollowing || member.followPending
-                              ? apiClient.unfollowUser(member.id)
-                              : apiClient.followUser(member.id)
-                          ).then(() => loadData())
-                        }
+                        onClick={() => void handleOptimisticFollowToggle(member)}
                       >
                         {member.isFollowing ? (
                           <>
@@ -849,6 +989,16 @@ export function CommunityPage() {
           targetType={reportTarget.targetType}
           targetId={reportTarget.targetId}
           targetLabel={reportTarget.label}
+        />
+      )}
+
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
         />
       )}
     </div>

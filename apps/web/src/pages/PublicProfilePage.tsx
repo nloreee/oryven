@@ -7,6 +7,7 @@ import {
   buttonVariants,
   Card,
   CardContent,
+  ContextMenu,
   DropdownItem,
   DropdownMenu,
   DropdownSeparator,
@@ -18,8 +19,12 @@ import {
 import {
   ArrowLeft,
   Ban,
+  Bell,
+  BellRing,
   Clock,
+  Copy,
   Crown,
+  ExternalLink,
   EyeOff,
   Flag,
   FolderHeart,
@@ -37,13 +42,15 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   RelationListDialog,
   type RelationListType,
 } from "../components/community/RelationListDialog.tsx";
 import { ReportDialog } from "../components/community/ReportDialog.tsx";
+import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
@@ -56,6 +63,13 @@ export function PublicProfilePage() {
   const { user, markSessionExpired } = useAuth();
   const { t, formatApiError } = useI18n();
   const { notify } = useToast();
+  const navigate = useNavigate();
+  const { hasReminderForMedia } = useActiveReminders();
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string;
+    mediaType: "movie" | "tv_show";
+    title: string;
+  } | null>(null);
 
   const [profile, setProfile] = useState<CommunityProfileResponse | null>(null);
   useDocumentTitle(
@@ -74,46 +88,100 @@ export function PublicProfilePage() {
   const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
   const [relationListType, setRelationListType] = useState<RelationListType | null>(null);
 
-  const loadProfile = useCallback(async () => {
-    if (!username) return;
-    setLoading(true);
-    setNotFound(false);
-    setError(null);
-    try {
-      const res = await apiClient.getCommunityProfile(username);
-      setProfile(res);
-    } catch (err) {
-      if (err instanceof OryvenApiError) {
-        if (err.status === 401) {
-          markSessionExpired();
-          return;
-        }
-        if (err.status === 404) {
-          setNotFound(true);
-          return;
-        }
+  const loadProfile = useCallback(
+    async (silent = false) => {
+      if (!username) return;
+      if (!silent) {
+        setLoading(true);
       }
-      setError(formatApiError(err, t("profile.loadFailed")));
-    } finally {
-      setLoading(false);
-    }
-  }, [username, markSessionExpired, t, formatApiError]);
+      setNotFound(false);
+      setError(null);
+      try {
+        const res = await apiClient.getCommunityProfile(username);
+        setProfile(res);
+      } catch (err) {
+        if (err instanceof OryvenApiError) {
+          if (err.status === 401) {
+            markSessionExpired();
+            return;
+          }
+          if (err.status === 404) {
+            setNotFound(true);
+            return;
+          }
+        }
+        setError(formatApiError(err, t("profile.loadFailed")));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [username, markSessionExpired, t, formatApiError],
+  );
 
   useEffect(() => {
     void loadProfile();
   }, [loadProfile]);
 
-  const runRelationAction = async (action: () => Promise<void>, message: string) => {
+  const runRelationAction = async (
+    action: () => Promise<void>,
+    message: string,
+    optimisticUpdate?: (curr: CommunityProfileResponse) => CommunityProfileResponse,
+  ) => {
+    const prevProfile = profile;
+    if (optimisticUpdate && profile) {
+      setProfile(optimisticUpdate(profile));
+    }
     setBusyAction(true);
     try {
       await action();
       notify(message, "success");
-      await loadProfile();
+      void loadProfile(true);
     } catch (err) {
+      if (optimisticUpdate) {
+        setProfile(prevProfile);
+      }
       notify(formatApiError(err, t("profile.actionFailed")), "error");
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const buildMediaContextActions = (mediaItemId: string, mediaType: string, title: string) => {
+    const href = mediaDetailPath(mediaItemId, mediaType === "tv_show" ? "tv_show" : "movie");
+    const hasRem = hasReminderForMedia(mediaItemId);
+    return [
+      {
+        id: "open",
+        label: t("common.openDetails"),
+        icon: <ExternalLink className="h-3.5 w-3.5" />,
+        onSelect: () => navigate(href),
+      },
+      {
+        id: "reminder",
+        label: hasRem ? t("reminders.editReminderMenu") : t("reminders.setReminderMenu"),
+        icon: hasRem ? (
+          <BellRing className="h-3.5 w-3.5 text-accent" />
+        ) : (
+          <Bell className="h-3.5 w-3.5" />
+        ),
+        onSelect: () =>
+          setReminderTarget({
+            mediaItemId,
+            mediaType: mediaType === "tv_show" ? "tv_show" : "movie",
+            title,
+          }),
+      },
+      {
+        id: "copy-link",
+        label: t("common.copyLink"),
+        icon: <Copy className="h-3.5 w-3.5" />,
+        separatorBefore: true,
+        onSelect: () => {
+          void navigator.clipboard?.writeText(`${window.location.origin}${href}`);
+          notify(t("common.linkCopied"), "info");
+        },
+      },
+    ];
   };
 
   if (loading) {
@@ -333,17 +401,34 @@ export function PublicProfilePage() {
                   size="sm"
                   variant={member.isFollowing ? "subtle" : "primary"}
                   disabled={busyAction}
-                  onClick={() =>
+                  onClick={() => {
+                    const isUnfollowing = Boolean(member.isFollowing || member.followPending);
                     void runRelationAction(
                       () =>
-                        member.isFollowing || member.followPending
+                        isUnfollowing
                           ? apiClient.unfollowUser(member.id)
                           : apiClient.followUser(member.id),
-                      member.isFollowing || member.followPending
+                      isUnfollowing
                         ? t("profile.unfollowedToast", { username: member.username })
                         : t("profile.followedToast", { username: member.username }),
-                    )
-                  }
+                      (curr) => ({
+                        ...curr,
+                        member: {
+                          ...curr.member,
+                          isFollowing: !isUnfollowing,
+                          followPending: false,
+                          isFriend: !isUnfollowing && curr.member.isFollowedBy,
+                        },
+                        stats: {
+                          ...curr.stats,
+                          followersCount: Math.max(
+                            0,
+                            curr.stats.followersCount + (isUnfollowing ? -1 : 1),
+                          ),
+                        },
+                      }),
+                    );
+                  }}
                 >
                   {member.isFollowing ? (
                     <>
@@ -490,47 +575,53 @@ export function PublicProfilePage() {
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4">
               {profile.featuredLibrary.map((entry) => (
-                <Link
+                <ContextMenu
                   key={entry.id}
-                  to={mediaDetailPath(entry.mediaItemId, entry.mediaType)}
-                  className="group block overflow-hidden rounded-xl border border-ink/[0.08] bg-canvas-subtle transition-colors hover:border-ink/45"
+                  title={entry.title}
+                  cancelLabel={t("common.cancel")}
+                  items={buildMediaContextActions(entry.mediaItemId, entry.mediaType, entry.title)}
                 >
-                  <div className="aspect-[2/3] w-full bg-surface-elevated">
-                    {entry.posterUrl ? (
-                      <img
-                        src={entry.posterUrl}
-                        alt={entry.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center text-xs text-ink-muted">
-                        {t("profile.noPoster")}
-                      </div>
-                    )}
-                  </div>
-                  <div className="space-y-1 p-3">
-                    <div className="truncate text-sm font-medium text-ink">{entry.title}</div>
-                    <div className="flex items-center justify-between text-xs text-ink-secondary tabular-nums">
-                      <span>
-                        {entry.status in LIBRARY_STATUS_I18N_KEY
-                          ? t(
-                              LIBRARY_STATUS_I18N_KEY[
-                                entry.status as keyof typeof LIBRARY_STATUS_I18N_KEY
-                              ],
-                            )
-                          : entry.status.replace("_", " ")}
-                      </span>
-                      {entry.rating !== null && (
-                        <span className="inline-flex items-center gap-1 text-ink">
-                          <Star className="h-3 w-3 fill-current" />
-                          {entry.rating}/10
-                        </span>
+                  <Link
+                    to={mediaDetailPath(entry.mediaItemId, entry.mediaType)}
+                    className="group block overflow-hidden rounded-xl border border-ink/[0.08] bg-canvas-subtle transition-colors hover:border-ink/45"
+                  >
+                    <div className="aspect-[2/3] w-full bg-surface-elevated">
+                      {entry.posterUrl ? (
+                        <img
+                          src={entry.posterUrl}
+                          alt={entry.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-xs text-ink-muted">
+                          {t("profile.noPoster")}
+                        </div>
                       )}
                     </div>
-                  </div>
-                </Link>
+                    <div className="space-y-1 p-3">
+                      <div className="truncate text-sm font-medium text-ink">{entry.title}</div>
+                      <div className="flex items-center justify-between text-xs text-ink-secondary tabular-nums">
+                        <span>
+                          {entry.status in LIBRARY_STATUS_I18N_KEY
+                            ? t(
+                                LIBRARY_STATUS_I18N_KEY[
+                                  entry.status as keyof typeof LIBRARY_STATUS_I18N_KEY
+                                ],
+                              )
+                            : entry.status.replace("_", " ")}
+                        </span>
+                        {entry.rating !== null && (
+                          <span className="inline-flex items-center gap-1 text-ink">
+                            <Star className="h-3 w-3 fill-current" />
+                            {entry.rating}/10
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </Link>
+                </ContextMenu>
               ))}
             </div>
           ))}
@@ -553,50 +644,54 @@ export function PublicProfilePage() {
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               {profile.recentActivity.map((act) => (
-                <div
+                <ContextMenu
                   key={act.id}
-                  className="flex items-start gap-3.5 rounded-xl border border-ink/[0.08] bg-canvas-subtle p-3.5 transition-colors hover:border-ink/[0.16]"
+                  title={act.title}
+                  cancelLabel={t("common.cancel")}
+                  items={buildMediaContextActions(act.mediaItemId, act.mediaType, act.title)}
                 >
-                  <div className="h-18 w-12 shrink-0 overflow-hidden rounded-lg bg-surface-elevated">
-                    {act.posterUrl ? (
-                      <img
-                        src={act.posterUrl}
-                        alt={act.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center text-[10px] text-ink-muted">
-                        —
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant={act.isRewatch ? "info" : "neutral"}>
-                        {act.isRewatch ? t("profile.rewatchedLabel") : t("common.watched")}
-                      </Badge>
-                      <Badge variant="neutral">
-                        {act.mediaType === "tv_show" ? t("common.tvShow") : t("common.movie")}
-                      </Badge>
-                      <span className="ml-auto text-[11px] text-ink-muted tabular-nums">
-                        {act.watchedAt
-                          ? formatDisplayDate(act.watchedAt)
-                          : t("history.dateUnknown")}
-                      </span>
+                  <div className="flex items-start gap-3.5 rounded-xl border border-ink/[0.08] bg-canvas-subtle p-3.5 transition-colors hover:border-ink/[0.16]">
+                    <div className="h-18 w-12 shrink-0 overflow-hidden rounded-lg bg-surface-elevated">
+                      {act.posterUrl ? (
+                        <img
+                          src={act.posterUrl}
+                          alt={act.title}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-[10px] text-ink-muted">
+                          —
+                        </div>
+                      )}
                     </div>
-                    <Link
-                      to={mediaDetailPath(act.mediaItemId, act.mediaType)}
-                      className="block truncate text-sm font-medium text-ink hover:text-accent-hover"
-                    >
-                      {act.title}
-                    </Link>
-                    {act.notes && (
-                      <p className="line-clamp-2 text-xs text-ink-secondary">{act.notes}</p>
-                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={act.isRewatch ? "info" : "neutral"}>
+                          {act.isRewatch ? t("profile.rewatchedLabel") : t("common.watched")}
+                        </Badge>
+                        <Badge variant="neutral">
+                          {act.mediaType === "tv_show" ? t("common.tvShow") : t("common.movie")}
+                        </Badge>
+                        <span className="ml-auto text-[11px] text-ink-muted tabular-nums">
+                          {act.watchedAt
+                            ? formatDisplayDate(act.watchedAt)
+                            : t("history.dateUnknown")}
+                        </span>
+                      </div>
+                      <Link
+                        to={mediaDetailPath(act.mediaItemId, act.mediaType)}
+                        className="block truncate text-sm font-medium text-ink hover:text-accent-hover"
+                      >
+                        {act.title}
+                      </Link>
+                      {act.notes && (
+                        <p className="line-clamp-2 text-xs text-ink-secondary">{act.notes}</p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                </ContextMenu>
               ))}
             </div>
           ))}
@@ -732,8 +827,17 @@ export function PublicProfilePage() {
         username={member.username}
         listType={relationListType}
         isOwnProfile={user?.id === member.id}
-        onChanged={() => void loadProfile()}
+        onChanged={() => void loadProfile(true)}
       />
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
+        />
+      )}
     </div>
   );
 }

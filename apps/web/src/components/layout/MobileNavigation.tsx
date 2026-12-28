@@ -1,10 +1,11 @@
 import { isAdminRole, type UserProfile } from "@oryven/shared";
-import { Avatar, cn } from "@oryven/ui";
+import { Avatar, cn, useToast } from "@oryven/ui";
 import {
   BarChart3,
   Calendar,
   ChevronRight,
   Compass,
+  Globe,
   Home,
   LayoutGrid,
   Library,
@@ -19,8 +20,9 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import type { TranslationKey } from "../../i18n/I18nContext.tsx";
-import { useI18n } from "../../i18n/I18nContext.tsx";
+import { useAuth } from "../../contexts/AuthContext.tsx";
+import { type SupportedLocale, type TranslationKey, useI18n } from "../../i18n/I18nContext.tsx";
+import { apiClient } from "../../lib/api.ts";
 import { NotificationBell } from "./NotificationBell.tsx";
 
 export interface MobileNavItem {
@@ -58,7 +60,9 @@ export function MobileNavigation({
   onOpenQuickAdd,
 }: MobileNavigationProps) {
   const location = useLocation();
-  const { t } = useI18n();
+  const { setUserProfile } = useAuth();
+  const { t, locale, availableLocales, setLocale } = useI18n();
+  const { notify } = useToast();
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [mobileHeaderCompact, setMobileHeaderCompact] = useState(false);
   const moreSheetRef = useRef<HTMLDivElement>(null);
@@ -334,6 +338,36 @@ export function MobileNavigation({
                 )}
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {availableLocales.length > 1 &&
+                    (() => {
+                      const nextLoc =
+                        availableLocales.find((l) => l.code !== locale) ?? availableLocales[0];
+                      if (!nextLoc) return null;
+                      return (
+                        <button
+                          type="button"
+                          aria-label={t("commandPalette.switchLanguageTo", {
+                            language: nextLoc.label,
+                          })}
+                          onClick={() => {
+                            const nextLocale = nextLoc.code as SupportedLocale;
+                            setLocale(nextLocale);
+                            notify(
+                              t("settings.languageUpdated", { language: nextLoc.label }),
+                              "success",
+                            );
+                            void apiClient
+                              .updateMyProfile({ locale: nextLocale })
+                              .then((updated) => setUserProfile(updated))
+                              .catch(() => undefined);
+                          }}
+                          className="inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1 rounded-full border border-ink/[0.09] bg-surface px-2.5 text-[11px] font-semibold text-ink-secondary uppercase transition-colors hover:border-ink/[0.2] hover:text-ink"
+                        >
+                          <Globe className="h-3.5 w-3.5" />
+                          <span>{locale}</span>
+                        </button>
+                      );
+                    })()}
                   {user && (
                     <NotificationBell
                       variant="mobile-sheet"
