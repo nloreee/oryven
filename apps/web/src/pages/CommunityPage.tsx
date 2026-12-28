@@ -64,6 +64,12 @@ import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { formatDisplayDate, formatEpisodeCode, mediaDetailPath } from "../lib/media.ts";
+import {
+  getCachedMemberRelation,
+  hydrateMemberRelations,
+  patchMemberRelationOptimistic,
+  useMediaStoreVersion,
+} from "../lib/mediaStore.ts";
 import { useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 type CommunityTab = "feed" | "members";
@@ -74,6 +80,7 @@ export function CommunityPage() {
   const { notify } = useToast();
   const navigate = useNavigate();
   const { hasReminderForMedia } = useActiveReminders();
+  const mediaStoreVersion = useMediaStoreVersion();
   const [reminderTarget, setReminderTarget] = useState<{
     mediaItemId: string;
     mediaType: "movie" | "tv_show";
@@ -144,6 +151,7 @@ export function CommunityPage() {
               .then((r) => (r.ok ? r.json() : { followRequests: [] }))
               .catch(() => ({ followRequests: [] })),
           ]);
+          hydrateMemberRelations(membersRes.items);
           setMembers(membersRes.items);
           setRequests(
             reqRes as {
@@ -225,6 +233,19 @@ export function CommunityPage() {
   const handleOptimisticFollowToggle = async (member: CommunityMemberSummary) => {
     const prevMembers = members;
     const isCurrentlyFollowingOrPending = Boolean(member.isFollowing || member.followPending);
+    const rollbackStore = patchMemberRelationOptimistic(
+      member.id,
+      {
+        isFollowing: member.isFollowing,
+        followPending: Boolean(member.followPending),
+        isFriend: member.isFriend,
+      },
+      {
+        isFollowing: !isCurrentlyFollowingOrPending,
+        followPending: false,
+        isFriend: !isCurrentlyFollowingOrPending && member.isFollowedBy,
+      },
+    );
     setMembers((prev) =>
       prev.map((m) =>
         m.id === member.id
@@ -245,6 +266,7 @@ export function CommunityPage() {
       }
       void loadData(true);
     } catch (err) {
+      rollbackStore();
       setMembers(prevMembers);
       notify(formatApiError(err, t("profile.actionFailed")), "error");
     }
@@ -847,136 +869,151 @@ export function CommunityPage() {
             />
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
-              {members.map((member) => (
-                <Card key={member.id}>
-                  <CardContent className="flex items-center justify-between gap-3 pt-4">
-                    <Link
-                      to={`/u/${encodeURIComponent(member.username)}`}
-                      className="group flex min-w-0 items-center gap-3"
-                    >
-                      <Avatar
-                        src={member.avatarUrl}
-                        name={member.displayName ?? member.username}
-                        size="md"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold text-ink group-hover:text-ink">
-                            {member.displayName ?? member.username}
-                          </span>
-                          {member.isFriend && (
-                            <Badge variant="accent">{t("profile.mutualFriendsBadge")}</Badge>
-                          )}
-                          {!member.isFriend && member.isFollowedBy && (
-                            <Badge variant="neutral">{t("profile.followsYouBadge")}</Badge>
-                          )}
-                        </div>
-                        <div className="truncate text-xs text-ink-secondary">
-                          @{member.username}
-                        </div>
-                      </div>
-                    </Link>
+              {(() => {
+                void mediaStoreVersion;
+                return members.map((rawMember) => {
+                  const cachedRel = getCachedMemberRelation(rawMember.id);
+                  const member = cachedRel ? { ...rawMember, ...cachedRel } : rawMember;
+                  return (
+                    <Card key={member.id}>
+                      <CardContent className="flex items-center justify-between gap-3 pt-4">
+                        <Link
+                          to={`/u/${encodeURIComponent(member.username)}`}
+                          className="group flex min-w-0 items-center gap-3"
+                        >
+                          <Avatar
+                            src={member.avatarUrl}
+                            name={member.displayName ?? member.username}
+                            size="md"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-ink group-hover:text-ink">
+                                {member.displayName ?? member.username}
+                              </span>
+                              {member.isFriend && (
+                                <Badge variant="accent">{t("profile.mutualFriendsBadge")}</Badge>
+                              )}
+                              {!member.isFriend && member.isFollowedBy && (
+                                <Badge variant="neutral">{t("profile.followsYouBadge")}</Badge>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-ink-secondary">
+                              @{member.username}
+                            </div>
+                          </div>
+                        </Link>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        variant={member.isFollowing ? "subtle" : "secondary"}
-                        onClick={() => void handleOptimisticFollowToggle(member)}
-                      >
-                        {member.isFollowing ? (
-                          <>
-                            <UserCheck className="h-3.5 w-3.5" />
-                            {t("profile.followingBtn")}
-                          </>
-                        ) : (
-                          <>
-                            <UserPlus className="h-3.5 w-3.5" />
-                            {member.followPending
-                              ? t("profile.requestedBtn")
-                              : member.isFollowedBy
-                                ? t("profile.followBackBtn")
-                                : t("profile.followBtn")}
-                          </>
-                        )}
-                      </Button>
-                      <DropdownMenu
-                        align="right"
-                        trigger={({ open, toggle }) => (
+                        <div className="flex shrink-0 items-center gap-1.5">
                           <Button
                             size="sm"
-                            variant="ghost"
-                            aria-haspopup="menu"
-                            aria-expanded={open}
-                            aria-label={t("community.moreActionsForAria", {
-                              username: member.username,
-                            })}
-                            onClick={toggle}
+                            variant={member.isFollowing ? "subtle" : "secondary"}
+                            onClick={() => void handleOptimisticFollowToggle(member)}
                           >
-                            <MoreHorizontal className="h-4 w-4" />
+                            {member.isFollowing ? (
+                              <>
+                                <UserCheck className="h-3.5 w-3.5" />
+                                {t("profile.followingBtn")}
+                              </>
+                            ) : (
+                              <>
+                                <UserPlus className="h-3.5 w-3.5" />
+                                {member.followPending
+                                  ? t("profile.requestedBtn")
+                                  : member.isFollowedBy
+                                    ? t("profile.followBackBtn")
+                                    : t("profile.followBtn")}
+                              </>
+                            )}
                           </Button>
-                        )}
-                      >
-                        {(close) => (
-                          <>
-                            <div className="px-3 py-1.5 text-[11px] text-ink-secondary">
-                              {member.isMuted ? t("community.mutedHint") : t("community.muteHint")}
-                            </div>
-                            <DropdownItem
-                              icon={
-                                member.isMuted ? (
-                                  <Volume2 className="h-3.5 w-3.5" />
-                                ) : (
-                                  <VolumeX className="h-3.5 w-3.5" />
-                                )
-                              }
-                              onClick={() => {
-                                close();
-                                void (
-                                  member.isMuted
-                                    ? apiClient.unmuteUser(member.id)
-                                    : apiClient.muteUser(member.id)
-                                ).then(() => {
-                                  notify(
-                                    member.isMuted
-                                      ? t("community.unmutedToast", { username: member.username })
-                                      : t("community.mutedToast", { username: member.username }),
-                                    "info",
-                                  );
-                                  return loadData();
-                                });
-                              }}
-                            >
-                              {member.isMuted
-                                ? t("community.unmuteUserAction", { username: member.username })
-                                : t("community.muteUserAction", { username: member.username })}
-                            </DropdownItem>
-                            <DropdownSeparator />
-                            <DropdownItem
-                              danger
-                              icon={<Ban className="h-3.5 w-3.5" />}
-                              onClick={() => {
-                                close();
-                                void apiClient
-                                  .blockUser(member.id)
-                                  .then(() => {
-                                    notify(
-                                      t("community.blockedToast", { username: member.username }),
-                                      "info",
-                                    );
-                                    return loadData();
-                                  })
-                                  .catch(() => notify(t("community.blockFailed"), "error"));
-                              }}
-                            >
-                              {t("community.blockUserAction", { username: member.username })}
-                            </DropdownItem>
-                          </>
-                        )}
-                      </DropdownMenu>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
+                          <DropdownMenu
+                            align="right"
+                            trigger={({ open, toggle }) => (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-haspopup="menu"
+                                aria-expanded={open}
+                                aria-label={t("community.moreActionsForAria", {
+                                  username: member.username,
+                                })}
+                                onClick={toggle}
+                              >
+                                <MoreHorizontal className="h-4 w-4" />
+                              </Button>
+                            )}
+                          >
+                            {(close) => (
+                              <>
+                                <div className="px-3 py-1.5 text-[11px] text-ink-secondary">
+                                  {member.isMuted
+                                    ? t("community.mutedHint")
+                                    : t("community.muteHint")}
+                                </div>
+                                <DropdownItem
+                                  icon={
+                                    member.isMuted ? (
+                                      <Volume2 className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <VolumeX className="h-3.5 w-3.5" />
+                                    )
+                                  }
+                                  onClick={() => {
+                                    close();
+                                    void (
+                                      member.isMuted
+                                        ? apiClient.unmuteUser(member.id)
+                                        : apiClient.muteUser(member.id)
+                                    ).then(() => {
+                                      notify(
+                                        member.isMuted
+                                          ? t("community.unmutedToast", {
+                                              username: member.username,
+                                            })
+                                          : t("community.mutedToast", {
+                                              username: member.username,
+                                            }),
+                                        "info",
+                                      );
+                                      return loadData();
+                                    });
+                                  }}
+                                >
+                                  {member.isMuted
+                                    ? t("community.unmuteUserAction", { username: member.username })
+                                    : t("community.muteUserAction", { username: member.username })}
+                                </DropdownItem>
+                                <DropdownSeparator />
+                                <DropdownItem
+                                  danger
+                                  icon={<Ban className="h-3.5 w-3.5" />}
+                                  onClick={() => {
+                                    close();
+                                    void apiClient
+                                      .blockUser(member.id)
+                                      .then(() => {
+                                        notify(
+                                          t("community.blockedToast", {
+                                            username: member.username,
+                                          }),
+                                          "info",
+                                        );
+                                        return loadData();
+                                      })
+                                      .catch(() => notify(t("community.blockFailed"), "error"));
+                                  }}
+                                >
+                                  {t("community.blockUserAction", { username: member.username })}
+                                </DropdownItem>
+                              </>
+                            )}
+                          </DropdownMenu>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                });
+              })()}
             </div>
           )}
         </div>

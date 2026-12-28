@@ -71,6 +71,12 @@ import {
   mediaDetailPath,
   normalizeDisplayMediaType,
 } from "../lib/media.ts";
+import {
+  applyStoreOverlayToEntries,
+  hydrateLibraryEntries,
+  patchLibraryEntryOptimistic,
+  useMediaStoreVersion,
+} from "../lib/mediaStore.ts";
 import { type RealtimeBatch, useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 function getGreetingKey():
@@ -119,6 +125,7 @@ export function OverviewPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { hasReminderForMedia, hasEpisodeReminder } = useActiveReminders();
+  const mediaStoreVersion = useMediaStoreVersion();
   const [reminderTarget, setReminderTarget] = useState<{
     mediaItemId: string | null;
     mediaType: "movie" | "tv_show";
@@ -183,6 +190,7 @@ export function OverviewPage() {
           apiClient.listPlaybackProgress().catch(() => ({ items: [] })),
         ]);
 
+        hydrateLibraryEntries([...inProgressRes.items, ...watchlistRes.items]);
         setInProgressItems(inProgressRes.items);
         setNextUpItems(nextUpRes.items);
         setUpcomingNextUp(nextUpRes.upcoming ?? []);
@@ -289,6 +297,7 @@ export function OverviewPage() {
               }),
             ])
               .then(([allLib, inProgressRes, completedRes, watchlistRes]) => {
+                hydrateLibraryEntries([...inProgressRes.items, ...watchlistRes.items]);
                 setInProgressItems(inProgressRes.items);
                 setWatchlistItems(watchlistRes.items.filter((item) => item.status !== "dropped"));
                 setCounts({
@@ -415,6 +424,7 @@ export function OverviewPage() {
     const prevInProgress = inProgressItems;
     const prevWatchlist = watchlistItems;
     const prevCounts = counts;
+    const rollbackStore = patchLibraryEntryOptimistic(entry, patch);
 
     const applyPatch = (item: LibraryEntry): LibraryEntry =>
       item.id === entry.id
@@ -464,6 +474,7 @@ export function OverviewPage() {
         void loadHome(true);
       })
       .catch((err) => {
+        rollbackStore();
         setInProgressItems(prevInProgress);
         setWatchlistItems(prevWatchlist);
         setCounts(prevCounts);
@@ -643,6 +654,11 @@ export function OverviewPage() {
     return actions;
   };
 
+  void mediaStoreVersion;
+  const reconciledInProgress = applyStoreOverlayToEntries(inProgressItems);
+  const reconciledWatchlist = applyStoreOverlayToEntries(watchlistItems).filter(
+    (item) => item.inWatchlist && item.status !== "dropped",
+  );
   const nextUpByMediaId = new Map(nextUpItems.map((item) => [item.mediaItemId, item]));
   const movieProgressByMediaId = new Map<string, PlaybackProgressEntry>();
   for (const p of playbackProgressItems) {
@@ -651,10 +667,10 @@ export function OverviewPage() {
     }
   }
   const MAX_CONTINUE_WATCHING = 8;
-  const inProgressMediaIds = new Set(inProgressItems.map((entry) => entry.mediaItemId));
-  const continuableInProgress = inProgressItems
+  const inProgressMediaIds = new Set(reconciledInProgress.map((entry) => entry.mediaItemId));
+  const continuableInProgress = reconciledInProgress
     .filter((entry) => {
-      if (entry.status === "dropped") return false;
+      if (entry.status !== "in_progress") return false;
       if (isDateInFuture(entry.mediaItem?.releaseDate)) return false;
       if (entry.mediaItem?.mediaType === "tv_show") {
         return nextUpByMediaId.has(entry.mediaItemId);
@@ -1201,7 +1217,7 @@ export function OverviewPage() {
                     <PosterSkeleton key={key} />
                   ))}
                 </div>
-              ) : watchlistItems.length === 0 ? (
+              ) : reconciledWatchlist.length === 0 ? (
                 <EmptyState
                   compact
                   icon={<Bookmark className="h-5 w-5" />}
@@ -1218,7 +1234,7 @@ export function OverviewPage() {
                 />
               ) : (
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-                  {watchlistItems.map((entry) => {
+                  {reconciledWatchlist.map((entry) => {
                     const media = entry.mediaItem;
                     const year = formatReleaseYear(media?.releaseDate);
                     const runtime = formatRuntime(media?.runtimeMinutes);

@@ -84,6 +84,12 @@ import {
   TMDB_STATUS_I18N_KEY,
 } from "../lib/media.ts";
 import {
+  hydrateLibraryEntries,
+  patchLibraryEntryOptimistic,
+  removeLibraryEntryOptimistic,
+  upsertLibraryEntry,
+} from "../lib/mediaStore.ts";
+import {
   batchAffectsMediaItem,
   isTextInputFocused,
   type RealtimeBatch,
@@ -156,6 +162,7 @@ export function TvShowDetailPage() {
 
   const syncFormFromDetail = useCallback((loaded: TvShowDetailResponse) => {
     if (loaded.libraryEntry) {
+      hydrateLibraryEntries([loaded.libraryEntry]);
       setStatus(loaded.libraryEntry.status);
       setInWatchlist(loaded.libraryEntry.inWatchlist);
       setRatingValue(loaded.libraryEntry.rating);
@@ -502,6 +509,9 @@ export function TvShowDetailPage() {
     const prevRating = ratingValue;
 
     setRatingValue(nextRating);
+    const rollbackStore = prevDetail?.libraryEntry
+      ? patchLibraryEntryOptimistic(prevDetail.libraryEntry, { rating: nextRating })
+      : () => {};
     if (prevDetail?.libraryEntry) {
       setDetail({
         ...prevDetail,
@@ -520,6 +530,7 @@ export function TvShowDetailPage() {
         const updated = await apiClient.updateLibraryEntry(prevDetail.libraryEntry.id, {
           rating: nextRating,
         });
+        upsertLibraryEntry(updated);
         setDetail((curr) => (curr ? { ...curr, libraryEntry: updated } : curr));
       } else {
         await apiClient.addLibraryEntry({
@@ -543,6 +554,7 @@ export function TvShowDetailPage() {
         navigate(`/tv/${targetId}`, { replace: true });
       }
     } catch (err) {
+      rollbackStore();
       setRatingValue(prevRating);
       setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
@@ -599,6 +611,9 @@ export function TvShowDetailPage() {
     const nextWatchlist = !inWatchlist;
 
     setInWatchlist(nextWatchlist);
+    const rollbackStore = prevDetail?.libraryEntry
+      ? patchLibraryEntryOptimistic(prevDetail.libraryEntry, { inWatchlist: nextWatchlist })
+      : () => {};
     if (prevDetail?.libraryEntry) {
       setDetail({
         ...prevDetail,
@@ -637,6 +652,7 @@ export function TvShowDetailPage() {
         navigate(`/tv/${targetId}`, { replace: true });
       }
     } catch (err) {
+      rollbackStore();
       setInWatchlist(prevWatchlist);
       setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
@@ -653,6 +669,7 @@ export function TvShowDetailPage() {
 
   const handleRemoveFromLibrary = async () => {
     if (!detail?.libraryEntry) return;
+    const rollbackStore = removeLibraryEntryOptimistic(detail.libraryEntry);
     setSavingLibrary(true);
     setError(null);
     try {
@@ -662,6 +679,7 @@ export function TvShowDetailPage() {
       syncFormFromDetail(refreshed);
       notify(t("detail.removedFromLibraryToast"), "info");
     } catch (err) {
+      rollbackStore();
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;

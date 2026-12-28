@@ -75,6 +75,13 @@ import {
   mediaDetailPath,
   normalizeDisplayMediaType,
 } from "../lib/media.ts";
+import {
+  applyStoreOverlayToEntries,
+  hydrateLibraryEntries,
+  patchLibraryEntryOptimistic,
+  removeLibraryEntryOptimistic,
+  useMediaStoreVersion,
+} from "../lib/mediaStore.ts";
 import { type RealtimeBatch, useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 type ViewMode = "grid" | "list" | "table";
@@ -118,6 +125,7 @@ export function LibraryPage() {
   const { notify } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const mediaStoreVersion = useMediaStoreVersion();
 
   const statusFilter = parseStatus(searchParams.get("status"));
   const mediaTypeFilter = parseMediaTypeFilter(searchParams.get("type"));
@@ -291,6 +299,7 @@ export function LibraryPage() {
           sort,
         });
         if (seq !== fetchSeqRef.current) return;
+        hydrateLibraryEntries(response.items);
         setData(response);
       } catch (err) {
         if (seq !== fetchSeqRef.current) return;
@@ -378,7 +387,12 @@ export function LibraryPage() {
   }, [selectMode, collections.length]);
 
   const filteredItems = useMemo(() => {
-    const items = data?.items ?? [];
+    void mediaStoreVersion;
+    const items = applyStoreOverlayToEntries(data?.items ?? []).filter((entry) => {
+      if (statusFilter !== "all" && entry.status !== statusFilter) return false;
+      if (watchlistOnly && !entry.inWatchlist) return false;
+      return true;
+    });
     const trimmedYear = yearFilter.trim();
     if (!trimmedYear || /^\d{4}$/.test(trimmedYear)) {
       return items;
@@ -387,7 +401,7 @@ export function LibraryPage() {
       const yr = entry.mediaItem?.releaseDate?.slice(0, 4) ?? "";
       return yr.startsWith(trimmedYear);
     });
-  }, [data?.items, yearFilter]);
+  }, [data?.items, yearFilter, statusFilter, watchlistOnly, mediaStoreVersion]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -412,6 +426,7 @@ export function LibraryPage() {
     msg: string,
   ) => {
     const prevData = data;
+    const rollbackStore = patchLibraryEntryOptimistic(entry, patch);
     // Optimistically patch the local list immediately (and prune if active filter excludes the new state)
     setData((prev) => {
       if (!prev) return prev;
@@ -443,6 +458,7 @@ export function LibraryPage() {
       await apiClient.updateLibraryEntry(entry.id, patch);
       notify(msg, "success");
     } catch (err) {
+      rollbackStore();
       setData(prevData);
       notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
     }
@@ -450,6 +466,7 @@ export function LibraryPage() {
 
   const handleQuickRemove = async (entry: LibraryEntry) => {
     const prevData = data;
+    const rollbackStore = removeLibraryEntryOptimistic(entry);
     setData((prev) => {
       if (!prev) return prev;
       return {
@@ -470,6 +487,7 @@ export function LibraryPage() {
         "info",
       );
     } catch (err) {
+      rollbackStore();
       setData(prevData);
       notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
     }

@@ -19,6 +19,7 @@ import { useNavigate } from "react-router-dom";
 import { useI18n } from "../../i18n/I18nContext.tsx";
 import { apiClient } from "../../lib/api.ts";
 import { formatReleaseYear, mediaDetailPath } from "../../lib/media.ts";
+import { patchLibraryEntryOptimistic, upsertLibraryEntry } from "../../lib/mediaStore.ts";
 import {
   getQuickAddStatusPreset,
   type QuickAddStatusPreset,
@@ -148,6 +149,7 @@ export function QuickAddModal({ open, onClose, initialQuery = "", onAdded }: Qui
         status: payload.status,
         inWatchlist: payload.inWatchlist,
       });
+      upsertLibraryEntry(entry);
       setAddedKeys((prev) => ({
         ...prev,
         [key]: {
@@ -180,6 +182,7 @@ export function QuickAddModal({ open, onClose, initialQuery = "", onAdded }: Qui
     if (!added) return;
     const nextRating = added.rating === value ? null : value;
     const prevRating = added.rating;
+    const rollbackStore = patchLibraryEntryOptimistic(added.entryId, { rating: nextRating });
     setAddedKeys((prev) => ({
       ...prev,
       [key]: { ...added, rating: nextRating },
@@ -195,6 +198,7 @@ export function QuickAddModal({ open, onClose, initialQuery = "", onAdded }: Qui
       );
       onAdded?.();
     } catch (err) {
+      rollbackStore();
       setAddedKeys((prev) => ({
         ...prev,
         [key]: { ...added, rating: prevRating },

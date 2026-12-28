@@ -62,6 +62,12 @@ import {
   LIBRARY_STATUS_I18N_KEY,
 } from "../lib/media.ts";
 import {
+  hydrateLibraryEntries,
+  patchLibraryEntryOptimistic,
+  removeLibraryEntryOptimistic,
+  upsertLibraryEntry,
+} from "../lib/mediaStore.ts";
+import {
   batchAffectsMediaItem,
   isTextInputFocused,
   type RealtimeBatch,
@@ -101,6 +107,7 @@ export function MovieDetailPage() {
 
   const syncFormFromDetail = useCallback((loaded: MovieDetailResponse) => {
     if (loaded.libraryEntry) {
+      hydrateLibraryEntries([loaded.libraryEntry]);
       setStatus(loaded.libraryEntry.status);
       setInWatchlist(loaded.libraryEntry.inWatchlist);
       setRatingValue(loaded.libraryEntry.rating);
@@ -222,6 +229,9 @@ export function MovieDetailPage() {
     // Optimistic UI update immediately so status badge & menu respond in 1 frame
     setStatus(nextStatus);
     setInWatchlist(nextWatchlist);
+    const rollbackStore = prevEntry
+      ? patchLibraryEntryOptimistic(prevEntry, { status: nextStatus, inWatchlist: nextWatchlist })
+      : () => {};
     if (prevDetail?.libraryEntry) {
       setDetail({
         ...prevDetail,
@@ -243,6 +253,7 @@ export function MovieDetailPage() {
           status: nextStatus,
           inWatchlist: nextWatchlist,
         });
+        upsertLibraryEntry(updated);
         setDetail((curr) => (curr ? { ...curr, libraryEntry: updated } : curr));
       } else {
         const created = await apiClient.addLibraryEntry({
@@ -251,6 +262,7 @@ export function MovieDetailPage() {
           inWatchlist: nextWatchlist,
         });
         entryId = created.id;
+        upsertLibraryEntry(created);
         const refreshed = await apiClient.getMovieDetails(targetId);
         setDetail(refreshed);
         syncFormFromDetail(refreshed);
@@ -293,6 +305,7 @@ export function MovieDetailPage() {
         navigate(`/movies/${targetId}`, { replace: true });
       }
     } catch (err) {
+      rollbackStore();
       setStatus(prevStatus);
       setInWatchlist(prevWatchlist);
       setDetail(prevDetail);
@@ -314,6 +327,9 @@ export function MovieDetailPage() {
     const prevRating = ratingValue;
 
     setRatingValue(nextRating);
+    const rollbackStore = prevDetail?.libraryEntry
+      ? patchLibraryEntryOptimistic(prevDetail.libraryEntry, { rating: nextRating })
+      : () => {};
     if (prevDetail?.libraryEntry) {
       setDetail({
         ...prevDetail,
@@ -332,6 +348,7 @@ export function MovieDetailPage() {
         const updated = await apiClient.updateLibraryEntry(prevDetail.libraryEntry.id, {
           rating: nextRating,
         });
+        upsertLibraryEntry(updated);
         setDetail((curr) => (curr ? { ...curr, libraryEntry: updated } : curr));
       } else {
         await apiClient.addLibraryEntry({
@@ -355,6 +372,7 @@ export function MovieDetailPage() {
         navigate(`/movies/${targetId}`, { replace: true });
       }
     } catch (err) {
+      rollbackStore();
       setRatingValue(prevRating);
       setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
@@ -409,6 +427,9 @@ export function MovieDetailPage() {
     const prevDetail = detail;
     const prevWatchlist = inWatchlist;
     const nextWatchlist = !inWatchlist;
+    const rollbackStore = prevDetail?.libraryEntry
+      ? patchLibraryEntryOptimistic(prevDetail.libraryEntry, { inWatchlist: nextWatchlist })
+      : () => {};
 
     setInWatchlist(nextWatchlist);
     if (prevDetail?.libraryEntry) {
@@ -429,6 +450,7 @@ export function MovieDetailPage() {
         const updated = await apiClient.updateLibraryEntry(prevDetail.libraryEntry.id, {
           inWatchlist: nextWatchlist,
         });
+        upsertLibraryEntry(updated);
         setDetail((curr) => (curr ? { ...curr, libraryEntry: updated } : curr));
       } else {
         await apiClient.addLibraryEntry({
@@ -450,6 +472,7 @@ export function MovieDetailPage() {
         navigate(`/movies/${targetId}`, { replace: true });
       }
     } catch (err) {
+      rollbackStore();
       setInWatchlist(prevWatchlist);
       setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
@@ -466,6 +489,7 @@ export function MovieDetailPage() {
 
   const handleRemoveFromLibrary = async () => {
     if (!detail?.libraryEntry) return;
+    const rollbackStore = removeLibraryEntryOptimistic(detail.libraryEntry);
     setSavingLibrary(true);
     setError(null);
     try {
@@ -475,6 +499,7 @@ export function MovieDetailPage() {
       syncFormFromDetail(refreshed);
       notify(t("detail.removedFromLibraryToast"), "info");
     } catch (err) {
+      rollbackStore();
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;

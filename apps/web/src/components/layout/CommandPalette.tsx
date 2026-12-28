@@ -1,12 +1,22 @@
-import { isAdminRole, type LibraryEntry, type UserProfile } from "@oryven/shared";
-import { Badge, cn, Dialog, Input, Skeleton, useToast } from "@oryven/ui";
+import {
+  type CommunityMemberSummary,
+  type DiscoverItem,
+  isAdminRole,
+  type LibraryEntry,
+  type UserProfile,
+} from "@oryven/shared";
+import { Avatar, Badge, Button, cn, Dialog, Input, Skeleton, useToast } from "@oryven/ui";
 import {
   BarChart3,
   Bell,
+  BookmarkPlus,
   Calendar,
+  Check,
+  CheckCircle2,
   Clock,
   Compass,
   CornerDownLeft,
+  Film,
   FolderHeart,
   Globe,
   Home,
@@ -19,15 +29,29 @@ import {
   Settings,
   Shield,
   Star,
+  Tv,
   User,
+  UserCheck,
+  UserPlus,
   Users,
 } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext.tsx";
 import { type SupportedLocale, useI18n } from "../../i18n/I18nContext.tsx";
 import { apiClient } from "../../lib/api.ts";
-import { LIBRARY_STATUS_I18N_KEY, mediaDetailPath } from "../../lib/media.ts";
+import { formatReleaseYear, LIBRARY_STATUS_I18N_KEY, mediaDetailPath } from "../../lib/media.ts";
+import {
+  applyStoreOverlayToEntries,
+  getCachedMemberRelation,
+  hydrateLibraryEntries,
+  hydrateMemberRelations,
+  patchLibraryEntryOptimistic,
+  patchMemberRelationOptimistic,
+  upsertLibraryEntry,
+  useMediaStoreVersion,
+} from "../../lib/mediaStore.ts";
+import { getQuickAddStatusPreset, quickAddPresetToPayload } from "../../lib/uxPrefs.ts";
 import { MediaPoster } from "../media/MediaPoster.tsx";
 
 export interface CommandPaletteProps {
@@ -52,18 +76,32 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const navigate = useNavigate();
   const { setUserProfile } = useAuth();
-  const { t, locale, availableLocales, setLocale, formatNumber } = useI18n();
+  const { t, locale, availableLocales, setLocale, formatNumber, formatApiError } = useI18n();
   const { notify } = useToast();
+  const mediaStoreVersion = useMediaStoreVersion();
 
   const [query, setQuery] = useState("");
   const [libraryMatches, setLibraryMatches] = useState<LibraryEntry[]>([]);
   const [searchingLibrary, setSearchingLibrary] = useState(false);
+  const [tmdbMatches, setTmdbMatches] = useState<DiscoverItem[]>([]);
+  const [searchingTmdb, setSearchingTmdb] = useState(false);
+  const [memberMatches, setMemberMatches] = useState<CommunityMemberSummary[]>([]);
+  const [searchingMembers, setSearchingMembers] = useState(false);
+  const [busyTmdbKey, setBusyTmdbKey] = useState<string | null>(null);
+  const [addedTmdbKeys, setAddedTmdbKeys] = useState<Record<string, boolean>>({});
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+
+  const localSeqRef = useRef(0);
+  const tmdbSeqRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
       setQuery("");
       setLibraryMatches([]);
+      setTmdbMatches([]);
+      setMemberMatches([]);
+      setAddedTmdbKeys({});
       setActiveIndex(0);
     }
   }, [open]);
@@ -175,37 +213,195 @@ export function CommandPalette({
     return quickPreferences.filter((item) => item.label.toLowerCase().includes(q));
   }, [quickPreferences, query]);
 
-  const searchLibrary = useCallback(async (q: string) => {
+  // Fast local search: Library + Community Members (180ms debounce)
+  const searchLocalAndMembers = useCallback(async (q: string) => {
+    const seq = ++localSeqRef.current;
     const trimmed = q.trim();
     if (trimmed.length < 2) {
       setLibraryMatches([]);
+      setMemberMatches([]);
       setSearchingLibrary(false);
+      setSearchingMembers(false);
       return;
     }
     setSearchingLibrary(true);
+    setSearchingMembers(true);
     try {
-      const res = await apiClient.listLibrary({ q: trimmed, pageSize: 6 });
-      setLibraryMatches(res.items);
-      if (res.items.length > 0) {
+      const [libRes, memRes] = await Promise.all([
+        apiClient.listLibrary({ q: trimmed, pageSize: 5 }).catch(() => ({ items: [] })),
+        apiClient.listCommunityMembers(trimmed).catch(() => ({ items: [] })),
+      ]);
+      if (seq !== localSeqRef.current) return;
+      hydrateLibraryEntries(libRes.items);
+      const topMembers = memRes.items.slice(0, 3);
+      hydrateMemberRelations(topMembers);
+      setLibraryMatches(libRes.items);
+      setMemberMatches(topMembers);
+      if (libRes.items.length > 0) {
         setActiveIndex(0);
       }
-    } catch {
-      setLibraryMatches([]);
     } finally {
-      setSearchingLibrary(false);
+      if (seq === localSeqRef.current) {
+        setSearchingLibrary(false);
+        setSearchingMembers(false);
+      }
+    }
+  }, []);
+
+  // Slightly longer debounce (320ms) for TMDB catalog search to protect rate limits
+  const searchTmdb = useCallback(async (q: string) => {
+    const seq = ++tmdbSeqRef.current;
+    const trimmed = q.trim();
+    if (trimmed.length < 2) {
+      setTmdbMatches([]);
+      setSearchingTmdb(false);
+      return;
+    }
+    setSearchingTmdb(true);
+    try {
+      const res = await apiClient.searchDiscover({ q: trimmed, type: "all", page: 1 });
+      if (seq !== tmdbSeqRef.current) return;
+      setTmdbMatches(res.items.slice(0, 6));
+    } catch {
+      if (seq !== tmdbSeqRef.current) return;
+      setTmdbMatches([]);
+    } finally {
+      if (seq === tmdbSeqRef.current) {
+        setSearchingTmdb(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!open) return;
-    const handle = window.setTimeout(() => {
-      void searchLibrary(query);
+    const localTimer = window.setTimeout(() => {
+      void searchLocalAndMembers(query);
     }, 180);
-    return () => window.clearTimeout(handle);
-  }, [open, query, searchLibrary]);
+    const tmdbTimer = window.setTimeout(() => {
+      void searchTmdb(query);
+    }, 320);
+    return () => {
+      window.clearTimeout(localTimer);
+      window.clearTimeout(tmdbTimer);
+    };
+  }, [open, query, searchLocalAndMembers, searchTmdb]);
 
-  const hasLibrarySection = query.trim().length >= 2;
-  const prioritizeLibrary = hasLibrarySection && libraryMatches.length > 0;
+  const reconciledLibrary = useMemo(() => {
+    void mediaStoreVersion;
+    return applyStoreOverlayToEntries(libraryMatches);
+  }, [libraryMatches, mediaStoreVersion]);
+
+  const libraryMediaIds = useMemo(
+    () => new Set(reconciledLibrary.map((entry) => entry.mediaItemId)),
+    [reconciledLibrary],
+  );
+
+  // Deduplicate TMDB matches against titles already displayed in "In Your Library"
+  const visibleTmdbMatches = useMemo(
+    () =>
+      tmdbMatches
+        .filter((item) => !item.localMediaItemId || !libraryMediaIds.has(item.localMediaItemId))
+        .slice(0, 4),
+    [tmdbMatches, libraryMediaIds],
+  );
+
+  const reconciledMembers = useMemo(() => {
+    void mediaStoreVersion;
+    return memberMatches.map((m) => {
+      const cached = getCachedMemberRelation(m.id);
+      return cached ? { ...m, ...cached } : m;
+    });
+  }, [memberMatches, mediaStoreVersion]);
+
+  const handleQuickCompleteLibrary = async (entry: LibraryEntry) => {
+    const title = entry.mediaItem?.title ?? t("common.untitled");
+    const rollback = patchLibraryEntryOptimistic(entry, {
+      status: "completed",
+      inWatchlist: false,
+    });
+    try {
+      const updated = await apiClient.updateLibraryEntry(entry.id, {
+        status: "completed",
+        inWatchlist: false,
+      });
+      upsertLibraryEntry(updated);
+      notify(t("home.titleMarkedCompletedToast", { title }), "success");
+    } catch (err) {
+      rollback();
+      notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
+    }
+  };
+
+  const handleQuickAddTmdb = async (item: DiscoverItem) => {
+    const key = `${item.mediaType}:${item.tmdbId}`;
+    setBusyTmdbKey(key);
+    try {
+      let mediaItemId = item.localMediaItemId;
+      if (!mediaItemId) {
+        const imported =
+          item.mediaType === "tv_show"
+            ? await apiClient.importTmdbTvShow(item.tmdbId)
+            : await apiClient.importTmdbMovie(item.tmdbId);
+        mediaItemId = imported.item.id;
+      }
+      const preset = getQuickAddStatusPreset();
+      const payload = quickAddPresetToPayload(preset);
+      const entry = await apiClient.addLibraryEntry({
+        mediaItemId,
+        status: payload.status,
+        inWatchlist: payload.inWatchlist,
+      });
+      upsertLibraryEntry(entry);
+      setAddedTmdbKeys((prev) => ({ ...prev, [key]: true }));
+      notify(
+        preset === "watchlist"
+          ? t("quickAdd.addedToWatchlistTitleToast", { title: item.title })
+          : t("quickAdd.addedWithStatusToast", {
+              title: item.title,
+              status: t(LIBRARY_STATUS_I18N_KEY[payload.status]),
+            }),
+        "success",
+      );
+    } catch (err) {
+      notify(formatApiError(err, t("quickAdd.addTitleFailed")), "error");
+    } finally {
+      setBusyTmdbKey(null);
+    }
+  };
+
+  const handleQuickToggleFollow = async (member: CommunityMemberSummary) => {
+    const isUnfollowing = Boolean(member.isFollowing || member.followPending);
+    const rollback = patchMemberRelationOptimistic(
+      member.id,
+      {
+        isFollowing: member.isFollowing,
+        followPending: Boolean(member.followPending),
+        isFriend: member.isFriend,
+      },
+      {
+        isFollowing: !isUnfollowing,
+        followPending: false,
+        isFriend: !isUnfollowing && member.isFollowedBy,
+      },
+    );
+    setBusyMemberId(member.id);
+    try {
+      if (isUnfollowing) {
+        await apiClient.unfollowUser(member.id);
+      } else {
+        await apiClient.followUser(member.id);
+      }
+    } catch (err) {
+      rollback();
+      notify(formatApiError(err, t("profile.actionFailed")), "error");
+    } finally {
+      setBusyMemberId(null);
+    }
+  };
+
+  const hasQuery = query.trim().length >= 2;
+  const hasAnySearchResults =
+    reconciledLibrary.length > 0 || visibleTmdbMatches.length > 0 || reconciledMembers.length > 0;
 
   const flatOptions = useMemo<PaletteOption[]>(() => {
     const opts: PaletteOption[] = [];
@@ -217,17 +413,37 @@ export function CommandPalette({
         onOpenQuickAdd(q);
       },
     };
-    const libOpts: PaletteOption[] = hasLibrarySection
-      ? libraryMatches.map((entry) => ({
+
+    if (hasQuery) {
+      for (const entry of reconciledLibrary) {
+        opts.push({
           id: `lib-${entry.id}`,
           onSelect: () => jumpTo(mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType)),
-        }))
-      : [];
-
-    if (prioritizeLibrary) {
-      opts.push(...libOpts, quickAddOpt);
+        });
+      }
+      for (const item of visibleTmdbMatches) {
+        const targetHref =
+          item.mediaType === "tv_show"
+            ? item.localMediaItemId
+              ? `/tv/${item.localMediaItemId}`
+              : `/tv/tmdb/${item.tmdbId}`
+            : item.localMediaItemId
+              ? `/movies/${item.localMediaItemId}`
+              : `/movies/tmdb/${item.tmdbId}`;
+        opts.push({
+          id: `tmdb-${item.mediaType}-${item.tmdbId}`,
+          onSelect: () => jumpTo(targetHref),
+        });
+      }
+      for (const member of reconciledMembers) {
+        opts.push({
+          id: `member-${member.id}`,
+          onSelect: () => jumpTo(`/u/${encodeURIComponent(member.username)}`),
+        });
+      }
+      opts.push(quickAddOpt);
     } else {
-      opts.push(quickAddOpt, ...libOpts);
+      opts.push(quickAddOpt);
     }
 
     for (const pref of filteredPrefs) {
@@ -247,13 +463,14 @@ export function CommandPalette({
   }, [
     filteredNav,
     filteredPrefs,
-    hasLibrarySection,
+    hasQuery,
     jumpTo,
-    libraryMatches,
     onClose,
     onOpenQuickAdd,
-    prioritizeLibrary,
     query,
+    reconciledLibrary,
+    reconciledMembers,
+    visibleTmdbMatches,
   ]);
 
   const optionIndexById = useMemo(() => {
@@ -286,120 +503,11 @@ export function CommandPalette({
   };
 
   const activeId = flatOptions[safeActiveIndex]?.id ?? "";
-
-  const quickAddBlock = (
-    <div className="space-y-1.5">
-      <div className="px-2 text-[11px] font-medium text-ink-muted">
-        {t("commandPalette.actions")}
-      </div>
-      <button
-        type="button"
-        onMouseEnter={() => setActiveIndex(optionIndexById.get("quick-add") ?? 0)}
-        onClick={() => {
-          const q = query.trim();
-          onClose();
-          onOpenQuickAdd(q);
-        }}
-        className={cn(
-          "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors",
-          activeId === "quick-add"
-            ? "border-accent/45 bg-accent/16 text-ink"
-            : "border-accent/20 bg-accent/8 text-ink-subtle hover:bg-accent/14 hover:text-ink",
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-2.5">
-          <Plus className="h-4 w-4 shrink-0 text-accent-hover" />
-          <span className="truncate">
-            {query.trim()
-              ? `${t("commandPalette.searchProvidersFor")} “${query.trim()}”`
-              : t("quickAdd.title")}
-          </span>
-        </span>
-        {activeId === "quick-add" && (
-          <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-hover" />
-        )}
-      </button>
-    </div>
-  );
-
-  const libraryBlock = hasLibrarySection && (
-    <div className="space-y-1.5">
-      <div className="px-2 text-[11px] font-medium text-ink-muted">
-        {t("commandPalette.inYourLibrary")}
-      </div>
-      {searchingLibrary ? (
-        <div className="space-y-1.5 px-1">
-          <Skeleton className="h-12 w-full rounded-xl" />
-          <Skeleton className="h-12 w-full rounded-xl" />
-        </div>
-      ) : libraryMatches.length === 0 ? (
-        <div className="px-3 py-2 text-xs text-ink-muted">
-          {t("commandPalette.noLibraryMatches")}
-        </div>
-      ) : (
-        libraryMatches.map((entry) => {
-          const optionId = `lib-${entry.id}`;
-          const optionIndex = optionIndexById.get(optionId) ?? 0;
-          const isSelected = activeId === optionId;
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              onMouseEnter={() => setActiveIndex(optionIndex)}
-              onClick={() => jumpTo(mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType))}
-              className={cn(
-                "flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors",
-                isSelected
-                  ? "bg-accent/14 text-ink ring-1 ring-inset ring-accent/35"
-                  : "hover:bg-surface-hover",
-              )}
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="w-8 shrink-0">
-                  <MediaPoster
-                    src={entry.mediaItem?.posterUrl}
-                    alt={entry.mediaItem?.title ?? "Poster"}
-                    size="compact"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-ink">
-                    {entry.mediaItem?.title ?? t("common.untitled")}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-ink-muted">
-                    <span>
-                      {entry.mediaItem?.mediaType === "tv_show"
-                        ? t("common.tvShow")
-                        : entry.mediaItem?.mediaType === "movie"
-                          ? t("common.movie")
-                          : ""}
-                    </span>
-                    {entry.rating !== null && (
-                      <span className="inline-flex items-center gap-0.5 font-medium text-ink-subtle tabular-nums">
-                        <Star className="h-3 w-3 fill-state-amber text-state-amber" />
-                        {formatNumber(entry.rating, {
-                          minimumFractionDigits: 1,
-                          maximumFractionDigits: 1,
-                        })}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Badge variant="neutral">
-                  {LIBRARY_STATUS_I18N_KEY[entry.status]
-                    ? t(LIBRARY_STATUS_I18N_KEY[entry.status])
-                    : entry.status}
-                </Badge>
-                {isSelected && <CornerDownLeft className="h-3.5 w-3.5 text-accent-hover" />}
-              </div>
-            </button>
-          );
-        })
-      )}
-    </div>
-  );
+  const activePreset = getQuickAddStatusPreset();
+  const quickAddPresetLabel =
+    activePreset === "watchlist"
+      ? t("quickAdd.addToWatchlist")
+      : t(LIBRARY_STATUS_I18N_KEY[quickAddPresetToPayload(activePreset).status]);
 
   return (
     <Dialog open={open} onClose={onClose} title={t("commandPalette.title")}>
@@ -420,18 +528,315 @@ export function CommandPalette({
           />
         </div>
 
-        <div className="max-h-[52vh] space-y-4 overflow-y-auto overscroll-contain pr-1">
-          {prioritizeLibrary ? (
-            <>
-              {libraryBlock}
-              {quickAddBlock}
-            </>
-          ) : (
-            <>
-              {quickAddBlock}
-              {libraryBlock}
-            </>
+        <div className="max-h-[56vh] space-y-4 overflow-y-auto overscroll-contain pr-1">
+          {/* 1. Local Library Results (always first when searching!) */}
+          {hasQuery && (searchingLibrary || reconciledLibrary.length > 0) && (
+            <div className="space-y-1.5">
+              <div className="px-2 text-[11px] font-medium text-ink-muted">
+                {t("commandPalette.inYourLibrary")}
+              </div>
+              {searchingLibrary && reconciledLibrary.length === 0 ? (
+                <div className="space-y-1.5 px-1">
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                </div>
+              ) : (
+                reconciledLibrary.map((entry) => {
+                  const optionId = `lib-${entry.id}`;
+                  const optionIndex = optionIndexById.get(optionId) ?? 0;
+                  const isSelected = activeId === optionId;
+                  return (
+                    <div
+                      key={entry.id}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors",
+                        isSelected
+                          ? "bg-accent/14 text-ink ring-1 ring-inset ring-accent/35"
+                          : "hover:bg-surface-hover",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onMouseEnter={() => setActiveIndex(optionIndex)}
+                        onClick={() =>
+                          jumpTo(mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType))
+                        }
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left focus-visible:outline-none"
+                      >
+                        <div className="w-8 shrink-0">
+                          <MediaPoster
+                            src={entry.mediaItem?.posterUrl}
+                            alt={entry.mediaItem?.title ?? "Poster"}
+                            size="compact"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-ink">
+                            {entry.mediaItem?.title ?? t("common.untitled")}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-ink-muted">
+                            <span>
+                              {entry.mediaItem?.mediaType === "tv_show"
+                                ? t("common.tvShow")
+                                : entry.mediaItem?.mediaType === "movie"
+                                  ? t("common.movie")
+                                  : ""}
+                            </span>
+                            {entry.rating !== null && (
+                              <span className="inline-flex items-center gap-0.5 font-medium text-ink-subtle tabular-nums">
+                                <Star className="h-3 w-3 fill-state-amber text-state-amber" />
+                                {formatNumber(entry.rating, {
+                                  minimumFractionDigits: 1,
+                                  maximumFractionDigits: 1,
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {entry.status !== "completed" && (
+                          <button
+                            type="button"
+                            title={t("discover.markCompleted")}
+                            aria-label={`${t("discover.markCompleted")} ${entry.mediaItem?.title ?? ""}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleQuickCompleteLibrary(entry);
+                            }}
+                            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-ink/[0.1] bg-canvas-subtle px-2 text-[11px] font-medium text-ink-secondary transition-colors hover:border-state-emerald/40 hover:text-state-emerald"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            <span className="hidden sm:inline">
+                              {t("commandPalette.markCompletedQuick")}
+                            </span>
+                          </button>
+                        )}
+                        <Badge variant="neutral">
+                          {LIBRARY_STATUS_I18N_KEY[entry.status]
+                            ? t(LIBRARY_STATUS_I18N_KEY[entry.status])
+                            : entry.status}
+                        </Badge>
+                        {isSelected && (
+                          <CornerDownLeft className="hidden h-3.5 w-3.5 text-accent-hover sm:block" />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           )}
+
+          {/* 2. Unified Inline TMDB Catalog Results (1-click Add without a second modal!) */}
+          {hasQuery && (searchingTmdb || visibleTmdbMatches.length > 0) && (
+            <div className="space-y-1.5">
+              <div className="px-2 text-[11px] font-medium text-ink-muted">
+                {t("commandPalette.tmdbCatalog")}
+              </div>
+              {searchingTmdb && visibleTmdbMatches.length === 0 ? (
+                <div className="space-y-1.5 px-1">
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                </div>
+              ) : (
+                visibleTmdbMatches.map((item) => {
+                  const key = `${item.mediaType}:${item.tmdbId}`;
+                  const optionId = `tmdb-${item.mediaType}-${item.tmdbId}`;
+                  const optionIndex = optionIndexById.get(optionId) ?? 0;
+                  const isSelected = activeId === optionId;
+                  const isAdded = Boolean(addedTmdbKeys[key]);
+                  const isBusy = busyTmdbKey === key;
+                  const year = formatReleaseYear(item.releaseDate);
+                  const targetHref =
+                    item.mediaType === "tv_show"
+                      ? item.localMediaItemId
+                        ? `/tv/${item.localMediaItemId}`
+                        : `/tv/tmdb/${item.tmdbId}`
+                      : item.localMediaItemId
+                        ? `/movies/${item.localMediaItemId}`
+                        : `/movies/tmdb/${item.tmdbId}`;
+
+                  return (
+                    <div
+                      key={key}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors",
+                        isSelected
+                          ? "bg-accent/14 text-ink ring-1 ring-inset ring-accent/35"
+                          : "hover:bg-surface-hover",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onMouseEnter={() => setActiveIndex(optionIndex)}
+                        onClick={() => jumpTo(targetHref)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left focus-visible:outline-none"
+                      >
+                        <div className="w-8 shrink-0">
+                          <MediaPoster
+                            src={item.posterUrl}
+                            alt={item.title}
+                            mediaType={item.mediaType}
+                            size="compact"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-ink">{item.title}</div>
+                          <div className="flex items-center gap-1.5 text-xs text-ink-muted tabular-nums">
+                            {item.mediaType === "tv_show" ? (
+                              <Tv className="h-3 w-3 shrink-0" />
+                            ) : (
+                              <Film className="h-3 w-3 shrink-0" />
+                            )}
+                            <span>
+                              {item.mediaType === "tv_show"
+                                ? t("common.tvShow")
+                                : t("common.movie")}
+                            </span>
+                            {year && <span>· {year}</span>}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isAdded ? (
+                          <Badge variant="success">
+                            <Check className="h-3 w-3" />
+                            {t("quickAdd.added")}
+                          </Badge>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={isBusy}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleQuickAddTmdb(item);
+                            }}
+                            className="min-h-8 px-2.5 text-xs sm:min-h-7"
+                          >
+                            <BookmarkPlus className="h-3.5 w-3.5" />
+                            <span>{quickAddPresetLabel}</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* 3. Community Members Search Results (with 1-click Follow/Unfollow) */}
+          {hasQuery && !searchingMembers && reconciledMembers.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="px-2 text-[11px] font-medium text-ink-muted">
+                {t("commandPalette.communityMembers")}
+              </div>
+              {reconciledMembers.map((member) => {
+                const optionId = `member-${member.id}`;
+                const optionIndex = optionIndexById.get(optionId) ?? 0;
+                const isSelected = activeId === optionId;
+                const isSelf = user?.id === member.id;
+                return (
+                  <div
+                    key={member.id}
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 transition-colors",
+                      isSelected
+                        ? "bg-accent/14 text-ink ring-1 ring-inset ring-accent/35"
+                        : "hover:bg-surface-hover",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onMouseEnter={() => setActiveIndex(optionIndex)}
+                      onClick={() => jumpTo(`/u/${encodeURIComponent(member.username)}`)}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left focus-visible:outline-none"
+                    >
+                      <Avatar
+                        src={member.avatarUrl}
+                        name={member.displayName ?? member.username}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-ink">
+                          {member.displayName ?? member.username}
+                        </div>
+                        <div className="truncate text-xs text-ink-muted">@{member.username}</div>
+                      </div>
+                    </button>
+                    {!isSelf && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={member.isFollowing ? "subtle" : "secondary"}
+                        disabled={busyMemberId === member.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleQuickToggleFollow(member);
+                        }}
+                        className="min-h-8 px-2.5 text-xs sm:min-h-7"
+                      >
+                        {member.isFollowing ? (
+                          <>
+                            <UserCheck className="h-3.5 w-3.5" />
+                            {t("profile.followingBtn")}
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-3.5 w-3.5" />
+                            {member.followPending
+                              ? t("profile.requestedBtn")
+                              : t("profile.followBtn")}
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Quick Add Action (primary when empty query, compact "More results" link when inline results exist) */}
+          <div className="space-y-1.5">
+            {!hasQuery && (
+              <div className="px-2 text-[11px] font-medium text-ink-muted">
+                {t("commandPalette.actions")}
+              </div>
+            )}
+            <button
+              type="button"
+              onMouseEnter={() => setActiveIndex(optionIndexById.get("quick-add") ?? 0)}
+              onClick={() => {
+                const q = query.trim();
+                onClose();
+                onOpenQuickAdd(q);
+              }}
+              className={cn(
+                "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                activeId === "quick-add"
+                  ? "border-accent/45 bg-accent/16 text-ink"
+                  : "border-accent/20 bg-accent/8 text-ink-subtle hover:bg-accent/14 hover:text-ink",
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Plus className="h-4 w-4 shrink-0 text-accent-hover" />
+                <span className="truncate">
+                  {hasQuery
+                    ? hasAnySearchResults
+                      ? t("commandPalette.seeAllInQuickAdd")
+                      : `${t("commandPalette.searchProvidersFor")} “${query.trim()}”`
+                    : t("quickAdd.title")}
+                </span>
+              </span>
+              {activeId === "quick-add" && (
+                <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-hover" />
+              )}
+            </button>
+          </div>
 
           {/* Quick Preferences (Language, Notifications, Privacy, Shortcuts) */}
           {filteredPrefs.length > 0 && (

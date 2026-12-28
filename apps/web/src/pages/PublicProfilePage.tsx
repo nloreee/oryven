@@ -55,6 +55,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { formatDisplayDate, LIBRARY_STATUS_I18N_KEY, mediaDetailPath } from "../lib/media.ts";
+import { hydrateMemberRelations, patchMemberRelationOptimistic } from "../lib/mediaStore.ts";
 
 type PublicProfileTab = "library" | "activity" | "reviews" | "collections";
 
@@ -98,6 +99,7 @@ export function PublicProfilePage() {
       setError(null);
       try {
         const res = await apiClient.getCommunityProfile(username);
+        hydrateMemberRelations([res.member]);
         setProfile(res);
       } catch (err) {
         if (err instanceof OryvenApiError) {
@@ -403,11 +405,32 @@ export function PublicProfilePage() {
                   disabled={busyAction}
                   onClick={() => {
                     const isUnfollowing = Boolean(member.isFollowing || member.followPending);
+                    const rollbackStore = patchMemberRelationOptimistic(
+                      member.id,
+                      {
+                        isFollowing: member.isFollowing,
+                        followPending: Boolean(member.followPending),
+                        isFriend: member.isFriend,
+                      },
+                      {
+                        isFollowing: !isUnfollowing,
+                        followPending: false,
+                        isFriend: !isUnfollowing && member.isFollowedBy,
+                      },
+                    );
                     void runRelationAction(
-                      () =>
-                        isUnfollowing
-                          ? apiClient.unfollowUser(member.id)
-                          : apiClient.followUser(member.id),
+                      async () => {
+                        try {
+                          if (isUnfollowing) {
+                            await apiClient.unfollowUser(member.id);
+                          } else {
+                            await apiClient.followUser(member.id);
+                          }
+                        } catch (err) {
+                          rollbackStore();
+                          throw err;
+                        }
+                      },
                       isUnfollowing
                         ? t("profile.unfollowedToast", { username: member.username })
                         : t("profile.followedToast", { username: member.username }),
