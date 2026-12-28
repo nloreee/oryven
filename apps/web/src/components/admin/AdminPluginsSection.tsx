@@ -1,3 +1,5 @@
+import { OryvenApiError } from "@oryven/api-client";
+import type { ErrorCode } from "@oryven/shared";
 import {
   Avatar,
   Badge,
@@ -39,6 +41,27 @@ import {
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useI18n } from "../../i18n/I18nContext.tsx";
+
+interface RawApiErrorBody {
+  error?: {
+    code?: string;
+    messageCode?: string;
+    message?: string;
+  };
+}
+
+function toFetchApiError(
+  res: Response,
+  body: RawApiErrorBody | null,
+  fallback: string,
+): OryvenApiError {
+  return new OryvenApiError({
+    status: res.status,
+    code: (body?.error?.code as ErrorCode | undefined) ?? "INTERNAL_ERROR",
+    messageCode: body?.error?.messageCode,
+    message: body?.error?.message ?? fallback,
+  });
+}
 
 interface PluginSourceMeta {
   type: "github" | "zip" | "manifest";
@@ -245,8 +268,8 @@ export function AdminPluginsSection() {
         }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-        throw new Error(body.error?.message ?? t("errors.INTERNAL_ERROR"));
+        const body = (await res.json().catch(() => null)) as RawApiErrorBody | null;
+        throw toFetchApiError(res, body, t("errors.INTERNAL_ERROR"));
       }
       setOauthClientSecret("");
       notify(t("admin.githubConfigSavedToast"), "success");
@@ -271,10 +294,9 @@ export function AdminPluginsSection() {
       });
       const body = (await res.json().catch(() => ({}))) as {
         accountLogin?: string;
-        error?: { message?: string };
-      };
+      } & RawApiErrorBody;
       if (!res.ok) {
-        throw new Error(body.error?.message ?? t("errors.VALIDATION_ERROR"));
+        throw toFetchApiError(res, body, t("errors.VALIDATION_ERROR"));
       }
       setPatInput("");
       setShowPatForm(false);
@@ -300,6 +322,9 @@ export function AdminPluginsSection() {
       setRepos([]);
       notify(t("admin.githubDisconnectedToast"), "info");
       await loadGitHubStatus();
+    } else {
+      const body = (await res.json().catch(() => null)) as RawApiErrorBody | null;
+      notify(formatApiError(toFetchApiError(res, body, t("errors.INTERNAL_ERROR"))), "error");
     }
   };
 
@@ -351,7 +376,7 @@ export function AdminPluginsSection() {
         error?: { message?: string };
       };
       if (!res.ok) {
-        throw new Error(body.error?.message ?? t("errors.VALIDATION_ERROR"));
+        throw toFetchApiError(res, body as RawApiErrorBody, t("errors.VALIDATION_ERROR"));
       }
       setPluginGitHubUrl("");
       setPluginGitHubRef("");
@@ -387,7 +412,7 @@ export function AdminPluginsSection() {
         error?: { message?: string };
       };
       if (!res.ok) {
-        throw new Error(body.error?.message ?? t("errors.VALIDATION_ERROR"));
+        throw toFetchApiError(res, body as RawApiErrorBody, t("errors.VALIDATION_ERROR"));
       }
       setPluginZipFile(null);
       notify(`${body.name ?? "Plugin"} v${body.version ?? ""}`, "success");
@@ -409,7 +434,10 @@ export function AdminPluginsSection() {
         method: "POST",
         credentials: "include",
       });
-      if (!res.ok) throw new Error(t("errors.INTERNAL_ERROR"));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as RawApiErrorBody | null;
+        throw toFetchApiError(res, body, t("errors.INTERNAL_ERROR"));
+      }
       const data = (await res.json()) as { updatesAvailable: number };
       notify(
         data.updatesAvailable > 0
@@ -441,7 +469,7 @@ export function AdminPluginsSection() {
         error?: { message?: string };
       };
       if (!res.ok) {
-        throw new Error(body.error?.message ?? t("errors.INTERNAL_ERROR"));
+        throw toFetchApiError(res, body as RawApiErrorBody, t("errors.INTERNAL_ERROR"));
       }
       notify(
         body.requiresReapproval
@@ -473,6 +501,9 @@ export function AdminPluginsSection() {
     if (res.ok) {
       notify(`${plugin.name} · ${t("admin.pluginsApproveActivate")}`, "success");
       await loadPlugins();
+    } else {
+      const body = (await res.json().catch(() => null)) as RawApiErrorBody | null;
+      notify(formatApiError(toFetchApiError(res, body, t("errors.INTERNAL_ERROR"))), "error");
     }
   };
 
@@ -484,6 +515,9 @@ export function AdminPluginsSection() {
     if (res.ok) {
       notify(t("admin.pluginsDeactivate"), "info");
       await loadPlugins();
+    } else {
+      const body = (await res.json().catch(() => null)) as RawApiErrorBody | null;
+      notify(formatApiError(toFetchApiError(res, body, t("errors.INTERNAL_ERROR"))), "error");
     }
   };
 
@@ -495,6 +529,9 @@ export function AdminPluginsSection() {
     if (res.ok) {
       notify(t("admin.pluginsUninstallBtn"), "info");
       await loadPlugins();
+    } else {
+      const body = (await res.json().catch(() => null)) as RawApiErrorBody | null;
+      notify(formatApiError(toFetchApiError(res, body, t("errors.INTERNAL_ERROR"))), "error");
     }
   };
 

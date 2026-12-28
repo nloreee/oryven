@@ -2210,6 +2210,7 @@ export const it: TranslationDictionary = {
   errors: {
     UNAUTHORIZED: "La tua sessione è scaduta. Effettua nuovamente l'accesso.",
     FORBIDDEN: "Non disponi dei permessi per eseguire questa azione.",
+    DEMO_RESTRICTED: "Questa azione è bloccata in modalità demo.",
     NOT_FOUND: "L'elemento richiesto non è stato trovato.",
     CONFLICT: "Questa operazione è in conflitto con lo stato attuale.",
     GONE: "Questa risorsa non è più disponibile.",

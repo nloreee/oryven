@@ -166,13 +166,17 @@ export function OidcSetupWizard({ oidcCurrentlyEnabled }: { oidcCurrentlyEnabled
         }),
       });
       const json = (await res.json()) as Omit<DiscoveryResult, "error"> & {
-        error?: string | { message?: string } | null;
+        error?: string | { message?: string; messageCode?: string } | null;
       };
       if (!res.ok) {
         const msg =
-          json.error && typeof json.error === "object" && json.error.message
-            ? json.error.message
-            : t("admin.oidcDiscoveryFailed");
+          json.error &&
+          typeof json.error === "object" &&
+          json.error.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : json.error && typeof json.error === "object" && json.error.message
+              ? json.error.message
+              : t("admin.oidcDiscoveryFailed");
         notify(msg, "error");
         return;
       }
