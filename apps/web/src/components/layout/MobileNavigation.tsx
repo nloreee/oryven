@@ -25,6 +25,7 @@ import { useAuth } from "../../contexts/AuthContext.tsx";
 import { usePwaInstall } from "../../hooks/usePwaInstall.ts";
 import { type SupportedLocale, type TranslationKey, useI18n } from "../../i18n/I18nContext.tsx";
 import { apiClient } from "../../lib/api.ts";
+import { isMobilePwaPlatform } from "../../lib/pwaInstall.ts";
 import { InstallPwaDialog } from "../pwa/InstallPwaGuide.tsx";
 import { NotificationBell } from "./NotificationBell.tsx";
 
@@ -66,7 +67,7 @@ export function MobileNavigation({
   const { setUserProfile } = useAuth();
   const { t, locale, availableLocales, setLocale } = useI18n();
   const { notify } = useToast();
-  const { isInstalled: isPwaInstalled } = usePwaInstall();
+  const { isInstalled: isPwaInstalled, platform: pwaPlatform } = usePwaInstall();
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [mobileHeaderCompact, setMobileHeaderCompact] = useState(false);
@@ -540,27 +541,20 @@ export function MobileNavigation({
                 </div>
               )}
 
-              {/* Add to Home Screen Guide CTA (hidden automatically inside installed PWA) */}
-              {!isPwaInstalled && (
+              {/* Add to Home Screen Guide CTA (mobile browsers only; hidden automatically inside installed PWA) */}
+              {!isPwaInstalled && isMobilePwaPlatform(pwaPlatform) && (
                 <button
                   type="button"
                   onClick={() => {
                     setMoreSheetOpen(false);
                     setInstallGuideOpen(true);
                   }}
-                  className="mt-3 flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-accent/30 bg-accent/10 px-3.5 py-2.5 text-left transition-colors hover:bg-accent/15 active:scale-[0.98]"
+                  className="mt-2.5 flex min-h-10 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 text-left transition-colors hover:bg-accent/15 active:scale-[0.98]"
                 >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent/20 text-accent-hover">
-                      <Smartphone className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-xs font-semibold text-ink">
-                        {t("pwaInstall.mobileSheetCta")}
-                      </span>
-                      <span className="block truncate text-[11px] text-ink-secondary">
-                        {t("pwaInstall.mobileSheetHint")}
-                      </span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Smartphone className="h-4 w-4 shrink-0 text-accent-hover" />
+                    <span className="truncate text-xs font-semibold text-ink">
+                      {t("pwaInstall.mobileSheetCta")}
                     </span>
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-accent-hover" />
