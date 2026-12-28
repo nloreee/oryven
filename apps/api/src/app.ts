@@ -235,6 +235,8 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
       appUrl: options.appUrl,
       db: options.db,
       logger: options.logger,
+      demoMode: options.demoMode,
+      demoResetIntervalMinutes: options.demoResetIntervalMinutes,
     });
 
     registerUsersRoutes(app, {

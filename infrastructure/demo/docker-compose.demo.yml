@@ -184,12 +184,7 @@ services:
       - ./catalog-snapshot.json:/work/catalog-snapshot.json
       - ../../scripts/generate-demo-catalog-snapshot.ts:/work/generate-demo-catalog-snapshot.ts:ro
     command:
-      [
-        "bun",
-        "/work/generate-demo-catalog-snapshot.ts",
-        "--out",
-        "/work/catalog-snapshot.json",
-      ]
+      ["bun", "/work/generate-demo-catalog-snapshot.ts", "--out", "/work/catalog-snapshot.json"]
 
 networks:
   oryven_demo_internal:

@@ -75,20 +75,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       setAuthError(null);
       try {
-        const [bootstrap, providers, systemInfo, meResult] = await Promise.all([
+        const [bootstrap, providers, meResult] = await Promise.all([
           apiClient.getBootstrapStatus(),
           apiClient.getAuthProviders().catch(() => null),
-          apiClient.getSystemInfo().catch(() => null),
           apiClient.getMe().then(
             (data) => ({ ok: true as const, data }),
             (err) => ({ ok: false as const, err }),
           ),
         ]);
-        const isDemo = Boolean(systemInfo?.demoMode);
+        const isDemo = Boolean(providers?.demoMode);
         setDemoMode(isDemo);
         setDemoResetIntervalMinutes(
-          typeof systemInfo?.demoResetIntervalMinutes === "number"
-            ? systemInfo.demoResetIntervalMinutes
+          typeof providers?.demoResetIntervalMinutes === "number"
+            ? providers.demoResetIntervalMinutes
             : null,
         );
         setBootstrapStatus(bootstrap);
