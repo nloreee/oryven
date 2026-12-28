@@ -557,7 +557,7 @@ export async function sendInstanceEmail(
     .where(eq(instanceEmailSettings.id, 1))
     .limit(1);
 
-  if (!settings || !settings.enabled || settings.provider === "disabled") {
+  if (!settings?.enabled || settings.provider === "disabled") {
     return { delivered: false, provider: "disabled", error: "Instance email is not enabled" };
   }
 

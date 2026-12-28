@@ -25,12 +25,8 @@ import type {
 
 const args = process.argv.slice(2);
 const outFlagIdx = args.indexOf("--out");
-const outputPath = resolve(
-  process.cwd(),
-  outFlagIdx >= 0 && args[outFlagIdx + 1]
-    ? args[outFlagIdx + 1]!
-    : "infrastructure/demo/catalog-snapshot.json",
-);
+const outArg = outFlagIdx >= 0 ? args[outFlagIdx + 1] : undefined;
+const outputPath = resolve(process.cwd(), outArg || "infrastructure/demo/catalog-snapshot.json");
 const builtinMode = args.includes("--builtin");
 const targetMovies = 260;
 const targetTv = 180;
@@ -1381,12 +1377,13 @@ function buildBuiltinSnapshot(): DemoCatalogSnapshot {
   ];
   let idx = 0;
   while (movies.length < targetMovies) {
-    const adj = movieAdjectives[idx % movieAdjectives.length]!;
-    const noun = movieNouns[Math.floor(idx / movieAdjectives.length) % movieNouns.length]!;
+    const adj = movieAdjectives[idx % movieAdjectives.length] ?? "Silent";
+    const noun =
+      movieNouns[Math.floor(idx / movieAdjectives.length) % movieNouns.length] ?? "Horizon";
     const year = 1995 + (idx % 31);
     const month = String((idx % 12) + 1).padStart(2, "0");
     const day = String((idx % 28) + 1).padStart(2, "0");
-    const theme = movieThemes[idx % movieThemes.length]!;
+    const theme = movieThemes[idx % movieThemes.length] ?? ["Sci-Fi", "Drama"];
     movies.push({
       tmdbId: String(9000000 + idx),
       imdbId: null,
@@ -1453,10 +1450,10 @@ function buildBuiltinSnapshot(): DemoCatalogSnapshot {
 
   let tvIdx = 0;
   while (tvShows.length < targetTv) {
-    const adj = movieAdjectives[(tvIdx + 5) % movieAdjectives.length]!;
-    const noun = movieNouns[(tvIdx + 3) % movieNouns.length]!;
+    const adj = movieAdjectives[(tvIdx + 5) % movieAdjectives.length] ?? "Silent";
+    const noun = movieNouns[(tvIdx + 3) % movieNouns.length] ?? "Horizon";
     const year = 2012 + (tvIdx % 14);
-    const theme = movieThemes[(tvIdx + 1) % movieThemes.length]!;
+    const theme = movieThemes[(tvIdx + 1) % movieThemes.length] ?? ["Sci-Fi", "Drama"];
     const tmdbId = String(9500000 + tvIdx);
     tvShows.push({
       tmdbId,

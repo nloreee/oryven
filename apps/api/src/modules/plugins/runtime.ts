@@ -942,7 +942,7 @@ export async function dispatchPluginCustomRoute(params: {
     .where(eq(installedPlugins.id, pluginId))
     .limit(1);
 
-  if (!plugin || plugin.status !== "active") {
+  if (plugin?.status !== "active") {
     return c.json(
       { error: { code: "NOT_FOUND", message: "Plugin not found or inactive", requestId } },
       404,

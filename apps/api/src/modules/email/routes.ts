@@ -201,7 +201,7 @@ export function registerEmailRoutes(app: OpenAPIHono<AppEnv>, deps: EmailRoutesD
   app.post("/api/v1/admin/email/test", async (c) => {
     const raw = (await c.req.json().catch(() => ({}))) as { to?: string };
     const targetEmail = raw.to?.trim() || c.get("auth")?.user.email;
-    if (!targetEmail || !targetEmail.includes("@")) {
+    if (!targetEmail?.includes("@")) {
       return c.json(
         {
           error: {
@@ -267,7 +267,7 @@ export function registerEmailRoutes(app: OpenAPIHono<AppEnv>, deps: EmailRoutesD
     };
     const to = raw.to?.trim();
     const inviteUrl = raw.inviteUrl?.trim();
-    if (!to || !to.includes("@") || !inviteUrl) {
+    if (!to?.includes("@") || !inviteUrl) {
       return c.json(
         {
           error: {
@@ -599,7 +599,7 @@ export function registerEmailRoutes(app: OpenAPIHono<AppEnv>, deps: EmailRoutesD
 
     const [user] = await deps.db.select().from(users).where(eq(users.id, consumed.userId)).limit(1);
 
-    if (!user || !user.isActive || user.approvalStatus !== "approved") {
+    if (!user?.isActive || user.approvalStatus !== "approved") {
       return c.json(
         {
           error: {
