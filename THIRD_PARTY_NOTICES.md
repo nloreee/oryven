@@ -14,7 +14,11 @@ Oryven uses Lucide icons through `lucide-react`. Lucide is licensed under the IS
 
 Movie and series metadata and artwork can be supplied by TMDB. Oryven is not endorsed or certified by TMDB. See the [TMDB attribution and terms](README.md#tmdb-attribution) before operating an instance with TMDB enabled. Provider artwork is fetched from the configured provider and is not included as Oryven-owned artwork.
 
-The preview screenshots under `docs/assets/showcase/` include TMDB metadata and artwork. Those embedded assets remain subject to TMDB's terms and are not relicensed as Oryven-owned images.
+The preview screenshots, showcase trailer, and poster under `docs/assets/showcase/` include TMDB metadata and artwork. Those embedded assets remain subject to TMDB's terms and are not relicensed as Oryven-owned images.
+
+## Showcase Trailer Music
+
+The showcase trailer (`docs/assets/showcase/oryven-showcase-trailer.mp4`) and its source pipeline (`tools/showcase/assets/music_cloud_dancer.mp3`) use **"Cloud Dancer"** by Kevin MacLeod ([incompetech.com](https://incompetech.com/)), licensed under [Creative Commons: By Attribution 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
 
 ## Oryven Brand Assets
 

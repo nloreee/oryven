@@ -28,13 +28,15 @@ python -u tools/showcase/render.py --patch-mobile
 bash tools/showcase/run.sh http://127.0.0.1:8091
 ```
 
-## Outputs (`tools/showcase/output/`)
+## Outputs
 
-- `oryven-showcase-trailer.mp4` — Master H.264/AAC MP4 (`1920×1080`, `60 fps`, `yuv420p`, `58.000s`, `-14.20 LUFS`, true peak `-1.19 dBTP`).
-- `oryven-showcase-poster.png` — Standalone `1920×1080` poster frame (identical to the End Card: Oryven logo, `Self-host now`, and `Docker-ready. Your data stays yours.`, with no captions).
-- `oryven-showcase-trailer.srt` — Word/phrase-synced English subtitles (9 cues).
-- `ffprobe.json` — Machine-readable stream and duration verification report.
-- `qa_frames/` _(gitignored, generated locally)_ — Frames extracted every `0.5s` plus numbered contact sheets for visual QA.
+Published repository deliverables live in `docs/assets/showcase/`:
+
+- `docs/assets/showcase/oryven-showcase-trailer.mp4` — Master H.264/AAC MP4 (`1920×1080`, `60 fps`, `yuv420p`, `58.000s`, `-14.20 LUFS`, true peak `-1.19 dBTP`).
+- `docs/assets/showcase/oryven-showcase-poster.png` — Standalone `1920×1080` poster frame (identical to the End Card: Oryven logo, `Self-host now`, and `Docker-ready. Your data stays yours.`, with no captions).
+- `docs/assets/showcase/oryven-showcase-trailer.srt` — Word/phrase-synced English subtitles (9 cues).
+
+Local render outputs are written to `tools/showcase/output/` _(gitignored)_, including `ffprobe.json` and `qa_frames/` (frames extracted every `0.5s` plus numbered contact sheets for visual QA). After re-rendering and verifying QA frames, copy the updated MP4, poster PNG, and `.srt` to `docs/assets/showcase/`.
 
 ## Voice Engine, Typography & Music Licences
 

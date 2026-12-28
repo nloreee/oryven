@@ -4,6 +4,22 @@
 
 Oryven is an open-source, self-hosted platform for organizing and tracking films, TV shows, and anime. It supports multiple users, personal libraries, watch history, collections, statistics, and plugins.
 
+## Showcase
+
+<p align="center">
+  <a href="docs/assets/showcase/oryven-showcase-trailer.mp4">
+    <img src="docs/assets/showcase/oryven-showcase-poster.png" alt="Oryven showcase trailer — Self-host now" width="100%">
+  </a>
+</p>
+
+<p align="center">
+  <a href="docs/assets/showcase/oryven-showcase-trailer.mp4">Watch the showcase trailer (1080p60 MP4)</a>
+  &nbsp;&middot;&nbsp;
+  <a href="docs/assets/showcase/oryven-showcase-poster.png">Poster PNG</a>
+  &nbsp;&middot;&nbsp;
+  <a href="docs/assets/showcase/oryven-showcase-trailer.srt">Subtitles (.srt)</a>
+</p>
+
 ## Screenshots
 
 These screenshots show the Oryven interface (`v1.2.3` is the current release; `v1.2.2` is the previous stable release). The screenshots use TMDB metadata and artwork.
