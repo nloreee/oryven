@@ -350,7 +350,16 @@ export function AdminUpdatesSection() {
         method: "POST",
         credentials: "include",
       });
-      if (!res.ok) throw new Error(t("admin.updatesCheckFailed"));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; messageCode?: string };
+        };
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.updatesCheckFailed"));
+        throw new Error(msg);
+      }
       const data = (await res.json()) as {
         updateAvailable: boolean;
         latestVersion: string | null;
@@ -385,7 +394,16 @@ export function AdminUpdatesSection() {
           autoUpdateWindowEnd: Number(windowEnd),
         }),
       });
-      if (!res.ok) throw new Error(t("admin.updatesSaveFailed"));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; messageCode?: string };
+        };
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.updatesSaveFailed"));
+        throw new Error(msg);
+      }
       notify(t("admin.updatesSavedToast"), "success");
       await loadStatus();
     } catch (err) {
@@ -407,10 +425,14 @@ export function AdminUpdatesSection() {
       });
       const body = (await res.json().catch(() => ({}))) as {
         message?: string;
-        error?: { message?: string };
+        error?: { message?: string; messageCode?: string };
       };
       if (!res.ok) {
-        throw new Error(body.error?.message ?? t("admin.updatesTriggerFailed"));
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.updatesTriggerFailed"));
+        throw new Error(msg);
       }
       notify(body.message ?? t("admin.updatesTriggeredToast"), "success");
       await loadStatus();

@@ -2,6 +2,25 @@
 
 All notable changes to Oryven will be documented in this file.
 
+## [1.2.3] — 2026-12-28
+
+UX streamlining with unified search and collection drag-and-drop, auto-detected PWA install guide, real client IP resolution behind reverse proxies, isolated `DEMO_MODE` with bundled ~500-media snapshot, changelog callout rendering, and zero-warning Biome lint cleanup.
+
+### UX, Mobile & PWA (`#327`, `#328`, `#332`)
+
+- **Core UX Streamlining (`#327`):** Added unified library + TMDB search, a normalized client media store for instant cross-view updates, a streamlined mobile top bar, and drag-and-drop collection reordering.
+- **PWA Install Guide & Responsive Home Trending (`#328`):** Added automatic Android/iOS platform detection for the PWA install guide and improved responsive layout for the Home Trending grid across viewports.
+- **Changelog Callout Rendering (`#332`):** Added GitHub-style callout alert (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) and blockquote rendering in the Admin Updates release-notes viewer.
+
+### Reverse Proxy & Demo Mode (`#329`, `#330`, `#331`, `#333`)
+
+- **Real Client IP Resolution (`#329`):** Preserved and resolved the real client IP address across Nginx and API middleware behind reverse proxies for accurate rate-limiting buckets and session/audit logs.
+- **Isolated `DEMO_MODE` (`#330`, `#331`, `#333`):** Added a lightweight, isolated public demo mode backed by a bundled ~500-media snapshot (`movies`, `tvShows`, `anime`), ephemeral per-visitor sandbox sessions with automatic TTL/cap cleanup, read-only admin preview, secret-protected reset endpoint, and localized `DEMO_RESTRICTED` messages across user and admin actions.
+
+### Code Quality (`#334`)
+
+- **Biome Lint Cleanup (`#334`):** Resolved all remaining Biome lint warnings (`useOptionalChain` and `noNonNullAssertion`) across API, Web, and demo tooling with zero warnings and zero errors.
+
 ## [1.2.2] — 2026-12-27
 
 Critical privacy, PostgreSQL RLS, and rate-limiter security fixes, rewatch playback progress improvements, cross-user UI cache resets, and `@oryven/ui` / i18n polish.
