@@ -5,6 +5,10 @@ import { recordAuditLog } from "./modules/audit/service.ts";
 import { ensureInstanceBootstrapState } from "./modules/auth/bootstrap.ts";
 import { OpenIdClientProvider } from "./modules/auth/oidc.ts";
 import { AuthService } from "./modules/auth/service.ts";
+import { cleanupExpiredDemoVisitors, resetDemoData, seedDemoData } from "./modules/demo/seed.ts";
+import { SnapshotAniListAdapter } from "./modules/demo/snapshot-anilist.ts";
+import { loadDemoCatalogSnapshot } from "./modules/demo/snapshot-loader.ts";
+import { SnapshotTmdbAdapter } from "./modules/demo/snapshot-tmdb.ts";
 import { TmdbProviderAdapter } from "./modules/movies/tmdb.ts";
 import { checkAllGitHubPluginUpdates } from "./modules/plugins/updater.ts";
 import { realtimeHub } from "./modules/realtime/hub.ts";
@@ -22,29 +26,43 @@ const logger = createLogger({
 });
 
 const database = createDatabase(env.DATABASE_URL);
-await ensureInstanceBootstrapState({
-  db: database.db,
-  dataDir: env.ORYVEN_DATA_DIR,
-  configuredSetupToken: env.ORYVEN_SETUP_TOKEN,
-  logger,
-});
+const demoSnapshot = env.DEMO_MODE
+  ? loadDemoCatalogSnapshot(env.DEMO_CATALOG_SNAPSHOT_PATH, logger)
+  : null;
+
+if (env.DEMO_MODE && demoSnapshot) {
+  await seedDemoData(database.db, demoSnapshot, logger);
+} else {
+  await ensureInstanceBootstrapState({
+    db: database.db,
+    dataDir: env.ORYVEN_DATA_DIR,
+    configuredSetupToken: env.ORYVEN_SETUP_TOKEN,
+    logger,
+  });
+}
 
 const oidcRedirectUri = env.OIDC_REDIRECT_URI ?? `${env.APP_URL}/api/v1/auth/callback`;
 
 const oidcProvider = new OpenIdClientProvider({
-  issuerUrl: env.OIDC_ISSUER_URL,
-  clientId: env.OIDC_CLIENT_ID,
-  clientSecret: env.OIDC_CLIENT_SECRET,
+  issuerUrl: env.DEMO_MODE ? undefined : env.OIDC_ISSUER_URL,
+  clientId: env.DEMO_MODE ? undefined : env.OIDC_CLIENT_ID,
+  clientSecret: env.DEMO_MODE ? undefined : env.OIDC_CLIENT_SECRET,
   redirectUri: oidcRedirectUri,
   scopes: env.OIDC_SCOPES,
 });
 
-const tmdbAdapter = new TmdbProviderAdapter({
-  apiKey: env.TMDB_API_KEY,
-  apiBaseUrl: env.TMDB_API_BASE_URL,
-  imageBaseUrl: env.TMDB_IMAGE_BASE_URL,
-  timeoutMs: env.TMDB_REQUEST_TIMEOUT_MS,
-});
+const tmdbAdapter =
+  env.DEMO_MODE && demoSnapshot
+    ? new SnapshotTmdbAdapter(demoSnapshot)
+    : new TmdbProviderAdapter({
+        apiKey: env.TMDB_API_KEY,
+        apiBaseUrl: env.TMDB_API_BASE_URL,
+        imageBaseUrl: env.TMDB_IMAGE_BASE_URL,
+        timeoutMs: env.TMDB_REQUEST_TIMEOUT_MS,
+      });
+
+const anilistAdapter =
+  env.DEMO_MODE && demoSnapshot ? new SnapshotAniListAdapter(demoSnapshot) : undefined;
 
 const app = createApp({
   version: env.APP_VERSION,
@@ -52,7 +70,7 @@ const app = createApp({
   legalControllerName: env.LEGAL_CONTROLLER_NAME,
   legalContactEmail: env.LEGAL_CONTACT_EMAIL,
   corsOrigin: env.CORS_ORIGIN,
-  publicRegistrationEnabled: env.PUBLIC_REGISTRATION_ENABLED,
+  publicRegistrationEnabled: env.DEMO_MODE ? false : env.PUBLIC_REGISTRATION_ENABLED,
   rateLimitMax: env.RATE_LIMIT_MAX,
   rateLimitReadMax: env.RATE_LIMIT_READ_MAX,
   authRateLimitMax: env.AUTH_RATE_LIMIT_MAX,
@@ -63,12 +81,19 @@ const app = createApp({
   oidcProvider,
   oidcRedirectUri,
   tmdbAdapter,
+  anilistAdapter,
   dataDir: env.ORYVEN_DATA_DIR,
   sessionCookieName: env.SESSION_COOKIE_NAME,
   sessionCookieSecure: env.SESSION_COOKIE_SECURE ?? env.NODE_ENV === "production",
   sessionTtlSeconds: env.SESSION_TTL_SECONDS,
-  githubOAuthClientId: env.GITHUB_OAUTH_CLIENT_ID,
-  githubOAuthClientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
+  githubOAuthClientId: env.DEMO_MODE ? undefined : env.GITHUB_OAUTH_CLIENT_ID,
+  githubOAuthClientSecret: env.DEMO_MODE ? undefined : env.GITHUB_OAUTH_CLIENT_SECRET,
+  demoMode: env.DEMO_MODE,
+  demoSnapshot: demoSnapshot ?? undefined,
+  demoSessionTtlMinutes: env.DEMO_SESSION_TTL_MINUTES,
+  demoMaxSessions: env.DEMO_MAX_SESSIONS,
+  demoResetIntervalMinutes: env.DEMO_RESET_INTERVAL_MINUTES,
+  demoResetSecret: env.DEMO_RESET_SECRET,
 });
 
 const realtimeAuthService = new AuthService({
@@ -167,17 +192,47 @@ async function runPeriodicPluginUpdateCheck(): Promise<void> {
   }
 }
 
-const pluginUpdatePollTimer = setInterval(
-  () => {
-    void runPeriodicPluginUpdateCheck();
-  },
-  30 * 60 * 1000,
-);
-pluginUpdatePollTimer.unref?.();
-const pluginUpdateStartupTimer = setTimeout(() => {
-  void runPeriodicPluginUpdateCheck();
-}, 60 * 1000);
-pluginUpdateStartupTimer.unref?.();
+const pluginUpdatePollTimer = env.DEMO_MODE
+  ? null
+  : setInterval(
+      () => {
+        void runPeriodicPluginUpdateCheck();
+      },
+      30 * 60 * 1000,
+    );
+pluginUpdatePollTimer?.unref?.();
+const pluginUpdateStartupTimer = env.DEMO_MODE
+  ? null
+  : setTimeout(() => {
+      void runPeriodicPluginUpdateCheck();
+    }, 60 * 1000);
+pluginUpdateStartupTimer?.unref?.();
+
+const demoCleanupTimer =
+  env.DEMO_MODE && demoSnapshot
+    ? setInterval(
+        () => {
+          void cleanupExpiredDemoVisitors(
+            database.db,
+            { ttlMinutes: env.DEMO_SESSION_TTL_MINUTES, maxSessions: env.DEMO_MAX_SESSIONS },
+            logger,
+          ).catch(() => {});
+        },
+        15 * 60 * 1000,
+      )
+    : null;
+demoCleanupTimer?.unref?.();
+
+const demoResetTimer =
+  env.DEMO_MODE && demoSnapshot && env.DEMO_RESET_INTERVAL_MINUTES > 0
+    ? setInterval(
+        () => {
+          void resetDemoData(database.db, demoSnapshot, logger).catch(() => {});
+        },
+        env.DEMO_RESET_INTERVAL_MINUTES * 60 * 1000,
+      )
+    : null;
+demoResetTimer?.unref?.();
 
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
@@ -185,8 +240,10 @@ async function shutdown(signal: string): Promise<void> {
     return;
   }
   shuttingDown = true;
-  clearInterval(pluginUpdatePollTimer);
-  clearTimeout(pluginUpdateStartupTimer);
+  if (pluginUpdatePollTimer) clearInterval(pluginUpdatePollTimer);
+  if (pluginUpdateStartupTimer) clearTimeout(pluginUpdateStartupTimer);
+  if (demoCleanupTimer) clearInterval(demoCleanupTimer);
+  if (demoResetTimer) clearInterval(demoResetTimer);
   clearInterval(realtimeHeartbeatTimer);
   logger.info("api.shutting_down", { signal });
   server.stop(true);

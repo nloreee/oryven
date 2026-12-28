@@ -197,6 +197,8 @@ export const authProvidersResponseSchema = z.object({
   registrationMode: registrationModeSchema.default("invite_only"),
   defaultLocale: z.string().default("en").optional(),
   seasonalDecorationsEnabled: z.boolean().default(true).optional(),
+  demoMode: z.boolean().optional(),
+  demoResetIntervalMinutes: z.number().int().nonnegative().optional(),
   loginPath: z.string(),
 });
 export type AuthProvidersResponse = z.infer<typeof authProvidersResponseSchema>;

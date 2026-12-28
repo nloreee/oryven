@@ -12,12 +12,16 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../../types.ts";
-import { type AniListAnimeSummary, AniListProviderAdapter } from "./anilist.ts";
+import {
+  type AniListAnimeSummary,
+  AniListProviderAdapter,
+  type MetadataProviderAdapter,
+} from "./anilist.ts";
 
 export interface AnimeRoutesDeps {
   db: OryvenDatabase;
   requireAuth: MiddlewareHandler<AppEnv>;
-  anilist?: AniListProviderAdapter;
+  anilist?: MetadataProviderAdapter<AniListAnimeSummary, AniListAnimeSummary>;
 }
 
 function slugifyGenre(name: string): string {

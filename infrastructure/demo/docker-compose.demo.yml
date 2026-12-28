@@ -1,0 +1,195 @@
+# Lightweight Public Demo Stack for Oryven (isolated from production)
+# Resource budget total: 0.50 CPU / 640 MB RAM (no worker container needed in DEMO_MODE)
+# Reuses the exact same Oryven API & Web Docker images as production.
+#
+# Usage:
+#   cp .env.demo.example .env.demo
+#   docker compose -p oryven-demo --env-file .env.demo -f docker-compose.demo.yml up -d
+
+services:
+  oryven_demo_postgres:
+    image: postgres:18-alpine
+    container_name: oryven_demo_postgres
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=40
+      - -c
+      - work_mem=2MB
+      - -c
+      - effective_cache_size=128MB
+    environment:
+      POSTGRES_DB: ${DEMO_POSTGRES_DB:-oryven_demo}
+      POSTGRES_USER: ${DEMO_POSTGRES_USER:-oryven_demo}
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:-change_me_demo_pg}
+    volumes:
+      - demo-postgres-data:/var/lib/postgresql
+    networks:
+      - oryven_demo_internal
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${DEMO_POSTGRES_USER:-oryven_demo} -d ${DEMO_POSTGRES_DB:-oryven_demo}",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.20"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  oryven_demo_migrate:
+    image: ghcr.io/nloreee/oryven-api:${ORYVEN_VERSION:-1.2.2}
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    container_name: oryven_demo_migrate
+    restart: "no"
+    depends_on:
+      oryven_demo_postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${DEMO_POSTGRES_USER:-oryven_demo}:${DEMO_POSTGRES_PASSWORD:-change_me_demo_pg}@oryven_demo_postgres:5432/${DEMO_POSTGRES_DB:-oryven_demo}
+      POSTGRES_APP_USER: ${DEMO_POSTGRES_APP_USER:-oryven_demo_app}
+      POSTGRES_APP_PASSWORD: ${DEMO_POSTGRES_APP_PASSWORD:-change_me_demo_app}
+      MIGRATIONS_DIR: /app/drizzle
+    command: ["bun", "./dist/migrate.js"]
+    networks:
+      - oryven_demo_internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  oryven_demo_api:
+    image: ghcr.io/nloreee/oryven-api:${ORYVEN_VERSION:-1.2.2}
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    container_name: oryven_demo_api
+    restart: unless-stopped
+    depends_on:
+      oryven_demo_postgres:
+        condition: service_healthy
+      oryven_demo_migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${DEMO_LOG_LEVEL:-warn}
+      APP_VERSION: ${ORYVEN_VERSION:-1.2.2}
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+      DATABASE_URL: postgres://${DEMO_POSTGRES_APP_USER:-oryven_demo_app}:${DEMO_POSTGRES_APP_PASSWORD:-change_me_demo_app}@oryven_demo_postgres:5432/${DEMO_POSTGRES_DB:-oryven_demo}
+      CORS_ORIGIN: ${DEMO_APP_URL:-http://localhost:8081}
+      APP_URL: ${DEMO_APP_URL:-http://localhost:8081}
+      PUBLIC_REGISTRATION_ENABLED: "false"
+      ORYVEN_DATA_DIR: /var/lib/oryven
+      # Demo mode configuration (no OIDC, no TMDB key, no outbound emails/webhooks)
+      DEMO_MODE: "true"
+      DEMO_CATALOG_SNAPSHOT_PATH: /app/demo/catalog-snapshot.json
+      DEMO_SESSION_TTL_MINUTES: ${DEMO_SESSION_TTL_MINUTES:-120}
+      DEMO_MAX_SESSIONS: ${DEMO_MAX_SESSIONS:-200}
+      DEMO_RESET_INTERVAL_MINUTES: ${DEMO_RESET_INTERVAL_MINUTES:-60}
+      DEMO_RESET_SECRET: ${DEMO_RESET_SECRET:-}
+      SESSION_COOKIE_NAME: oryven_demo_session
+      SESSION_TTL_SECONDS: 7200
+      SESSION_COOKIE_SECURE: ${DEMO_COOKIE_SECURE:-true}
+      AUTH_RATE_LIMIT_MAX: ${DEMO_AUTH_RATE_LIMIT_MAX:-15}
+      RATE_LIMIT_MAX: ${DEMO_RATE_LIMIT_MAX:-120}
+      RATE_LIMIT_READ_MAX: ${DEMO_RATE_LIMIT_READ_MAX:-300}
+      RATE_LIMIT_WINDOW_MS: 60000
+      PLUGIN_UPDATE_CHECK_INTERVAL_MINUTES: 0
+    volumes:
+      - demo-storage-data:/var/lib/oryven
+      - ./catalog-snapshot.json:/app/demo/catalog-snapshot.json:ro
+    networks:
+      oryven_demo_internal:
+        aliases:
+          # Matches nginx.conf upstream hostname so the stock oryven-web image works unmodified
+          - oryven_api
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3001/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.20"
+          memory: 320M
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  oryven_demo_web:
+    image: ghcr.io/nloreee/oryven-web:${ORYVEN_VERSION:-1.2.2}
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.web
+    container_name: oryven_demo_web
+    restart: unless-stopped
+    depends_on:
+      oryven_demo_api:
+        condition: service_healthy
+        restart: true
+    ports:
+      - "${DEMO_BIND_ADDRESS:-127.0.0.1}:${DEMO_PORT:-8081}:80"
+    networks:
+      - oryven_demo_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.10"
+          memory: 64M
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  # One-shot monthly catalog snapshot refresher (never starts with `up -d`; 0 idle RAM/CPU)
+  # Run with: DEMO_TMDB_API_KEY=... docker compose -p oryven-demo --profile snapshot -f docker-compose.demo.yml run --rm demo_snapshot_refresh
+  demo_snapshot_refresh:
+    image: oven/bun:1.5-alpine
+    container_name: oryven_demo_snapshot_refresh
+    profiles: ["snapshot"]
+    restart: "no"
+    working_dir: /work
+    environment:
+      TMDB_API_KEY: ${DEMO_TMDB_API_KEY:-}
+    volumes:
+      - ./catalog-snapshot.json:/work/catalog-snapshot.json
+      - ../../scripts/generate-demo-catalog-snapshot.ts:/work/generate-demo-catalog-snapshot.ts:ro
+    command:
+      ["bun", "/work/generate-demo-catalog-snapshot.ts", "--out", "/work/catalog-snapshot.json"]
+
+networks:
+  oryven_demo_internal:
+    driver: bridge
+
+volumes:
+  demo-postgres-data:
+  demo-storage-data:

@@ -81,6 +81,12 @@ export const apiEnvSchema = baseEnvSchema.extend({
   GITHUB_OAUTH_CLIENT_ID: optionalNonEmptyStringSchema,
   GITHUB_OAUTH_CLIENT_SECRET: optionalNonEmptyStringSchema,
   PLUGIN_UPDATE_CHECK_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(10_080).default(360),
+  DEMO_MODE: booleanStringSchema.prefault("false"),
+  DEMO_CATALOG_SNAPSHOT_PATH: optionalNonEmptyStringSchema,
+  DEMO_SESSION_TTL_MINUTES: z.coerce.number().int().min(10).max(1440).default(120),
+  DEMO_MAX_SESSIONS: z.coerce.number().int().min(10).max(2000).default(200),
+  DEMO_RESET_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(10_080).default(60),
+  DEMO_RESET_SECRET: optionalNonEmptyStringSchema,
 });
 
 export type ApiEnv = z.infer<typeof apiEnvSchema>;

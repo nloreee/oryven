@@ -114,6 +114,8 @@ export interface AuthRoutesDeps {
   appUrl: string;
   db?: OryvenDatabase;
   logger?: Logger;
+  demoMode?: boolean;
+  demoResetIntervalMinutes?: number;
 }
 
 export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDeps): void {
@@ -273,6 +275,14 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDep
         publicRegistrationEnabled: registrationMode === "open",
         registrationMode,
         defaultLocale,
+        ...(deps.demoMode
+          ? {
+              demoMode: true,
+              ...(typeof deps.demoResetIntervalMinutes === "number"
+                ? { demoResetIntervalMinutes: deps.demoResetIntervalMinutes }
+                : {}),
+            }
+          : {}),
         seasonalDecorationsEnabled: instanceRow?.seasonalDecorationsEnabled ?? true,
         loginPath: "/api/v1/auth/login",
       },
