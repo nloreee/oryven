@@ -89,7 +89,6 @@ services:
     environment:
       NODE_ENV: production
       LOG_LEVEL: ${DEMO_LOG_LEVEL:-warn}
-      APP_VERSION: ${ORYVEN_VERSION:-1.2.3}
       API_HOST: 0.0.0.0
       API_PORT: 3001
       DATABASE_URL: postgres://${DEMO_POSTGRES_APP_USER:-oryven_demo_app}:${DEMO_POSTGRES_APP_PASSWORD:-change_me_demo_app}@oryven_demo_postgres:5432/${DEMO_POSTGRES_DB:-oryven_demo}

@@ -21,5 +21,23 @@ describe("Core release version alignment", () => {
       DATABASE_URL: "postgres://oryven_app:test@localhost:5432/oryven",
     });
     expect(env.APP_VERSION).toBe(rootVersion);
+
+    const latestEnv = parseApiEnv({
+      DATABASE_URL: "postgres://oryven_app:test@localhost:5432/oryven",
+      APP_VERSION: "latest",
+    });
+    expect(latestEnv.APP_VERSION).toBe(rootVersion);
+
+    const stableEnv = parseApiEnv({
+      DATABASE_URL: "postgres://oryven_app:test@localhost:5432/oryven",
+      APP_VERSION: "stable",
+    });
+    expect(stableEnv.APP_VERSION).toBe(rootVersion);
+
+    const devEnv = parseApiEnv({
+      DATABASE_URL: "postgres://oryven_app:test@localhost:5432/oryven",
+      APP_VERSION: "develop",
+    });
+    expect(devEnv.APP_VERSION).toBe("develop");
   });
 });
