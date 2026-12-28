@@ -1,0 +1,48 @@
+{
+  "pronunciation": "Oh-rye-ven",
+  "duration_secs": 4.0,
+  "words": [
+    {
+      "text": "Oryven.",
+      "type": "word",
+      "start": 0.08,
+      "end": 1.24
+    },
+    {
+      "text": "Self-host",
+      "type": "word",
+      "start": 1.44,
+      "end": 1.92
+    },
+    {
+      "text": "now,",
+      "type": "word",
+      "start": 2.0,
+      "end": 2.44
+    },
+    {
+      "text": "and",
+      "type": "word",
+      "start": 2.56,
+      "end": 2.72
+    },
+    {
+      "text": "own",
+      "type": "word",
+      "start": 2.8,
+      "end": 3.04
+    },
+    {
+      "text": "your",
+      "type": "word",
+      "start": 3.12,
+      "end": 3.2
+    },
+    {
+      "text": "library.",
+      "type": "word",
+      "start": 3.28,
+      "end": 4.08
+    }
+  ]
+}

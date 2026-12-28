@@ -1,0 +1,198 @@
+name: oryven
+
+services:
+  oryven_postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-oryven}
+      POSTGRES_USER: ${POSTGRES_USER:-oryven}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oryven_change_me}
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/postgres
+        target: /var/lib/postgresql
+    networks:
+      - oryven_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oryven} -d ${POSTGRES_DB:-oryven}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    x-casaos:
+      volumes:
+        - container: /var/lib/postgresql
+          description:
+            en_US: PostgreSQL 18 database storage directory.
+
+  oryven_migrate:
+    image: ghcr.io/nloreee/oryven-api:1.2.3
+    restart: "no"
+    depends_on:
+      oryven_postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-oryven}:${POSTGRES_PASSWORD:-oryven_change_me}@oryven_postgres:5432/${POSTGRES_DB:-oryven}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-oryven_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-oryven_app_change_me}
+      MIGRATIONS_DIR: /app/drizzle
+    command: ["bun", "./dist/migrate.js"]
+    networks:
+      - oryven_internal
+
+  oryven_api:
+    image: ghcr.io/nloreee/oryven-api:1.2.3
+    restart: unless-stopped
+    depends_on:
+      oryven_postgres:
+        condition: service_healthy
+      oryven_migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+      DATABASE_URL: postgres://${POSTGRES_APP_USER:-oryven_app}:${POSTGRES_APP_PASSWORD:-oryven_app_change_me}@oryven_postgres:5432/${POSTGRES_DB:-oryven}
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      PUBLIC_REGISTRATION_ENABLED: ${PUBLIC_REGISTRATION_ENABLED:-false}
+      ORYVEN_SETUP_TOKEN: ${ORYVEN_SETUP_TOKEN:-}
+      ORYVEN_DATA_DIR: /var/lib/oryven
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/storage
+        target: /var/lib/oryven
+    networks:
+      - oryven_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3001/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    x-casaos:
+      envs:
+        - container: TMDB_API_KEY
+          description:
+            en_US: Required TMDB v3 API key or v4 Read Access Token for movie, TV, and anime metadata.
+        - container: APP_URL
+          description:
+            en_US: Public URL where Oryven is accessed (e.g. http://<casaos-ip>:8080 or https://oryven.example.com).
+        - container: CORS_ORIGIN
+          description:
+            en_US: Allowed CORS origin matching APP_URL.
+        - container: SESSION_COOKIE_SECURE
+          description:
+            en_US: Keep false for plain HTTP LAN access; set to true when serving over HTTPS.
+        - container: ORYVEN_SETUP_TOKEN
+          description:
+            en_US: Optional pre-seeded setup token (min 24 chars). Leave blank to auto-generate /var/lib/oryven/setup-token.txt.
+      volumes:
+        - container: /var/lib/oryven
+          description:
+            en_US: Persistent storage for setup-token.txt, uploads, and plugin data.
+
+  oryven_worker:
+    image: ghcr.io/nloreee/oryven-worker:1.2.3
+    restart: unless-stopped
+    depends_on:
+      oryven_postgres:
+        condition: service_healthy
+      oryven_migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://${POSTGRES_APP_USER:-oryven_app}:${POSTGRES_APP_PASSWORD:-oryven_app_change_me}@oryven_postgres:5432/${POSTGRES_DB:-oryven}
+      WORKER_ID: ${WORKER_ID:-oryven_worker-1}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-2000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      WORKER_HEALTH_HOST: 0.0.0.0
+      WORKER_HEALTH_PORT: 3002
+      WORKER_SHUTDOWN_TIMEOUT_MS: ${WORKER_SHUTDOWN_TIMEOUT_MS:-15000}
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/storage
+        target: /var/lib/oryven
+    networks:
+      - oryven_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3002/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  oryven_web:
+    image: ghcr.io/nloreee/oryven-web:1.2.3
+    restart: unless-stopped
+    depends_on:
+      oryven_api:
+        condition: service_healthy
+    ports:
+      - target: 80
+        published: "8080"
+        protocol: tcp
+    networks:
+      - oryven_internal
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    x-casaos:
+      ports:
+        - container: "80"
+          description:
+            en_US: Oryven Web UI HTTP port (mapped to host port 8080 by default).
+
+networks:
+  oryven_internal:
+    driver: bridge
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: oryven_web
+  author: nloreee
+  developer: nloreee
+  category: Media
+  icon: https://raw.githubusercontent.com/nloreee/oryven/main/apps/web/public/icons/icon-512.png
+  thumbnail: https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/oryven-showcase-poster.png
+  screenshot_link:
+    - https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/v1.2/home-desktop.png
+    - https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/v1.2/library-desktop.png
+    - https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/v1.2/calendar-desktop.png
+  title:
+    en_US: Oryven
+  tagline:
+    en_US: Self-hosted, multi-user tracker for movies, TV shows, and anime.
+  description:
+    en_US: >-
+      Oryven is an open-source, self-hosted platform for organizing and tracking
+      movies, TV shows, and anime on your own hardware. Features Continue Watching,
+      Next Up queues, release calendars and personal reminders, collaborative
+      collections, community feeds, viewing statistics, mobile PWA support,
+      PostgreSQL 18 Row Level Security (RLS) multi-user isolation, and sandboxed
+      official plugins (Wrapped, ICS Calendar, Discord, Watch Providers).
+  tips:
+    before_install:
+      en_US: >-
+        1) Change POSTGRES_PASSWORD and POSTGRES_APP_PASSWORD before deploying.
+        2) Provide a free TMDB_API_KEY (v3 key or v4 Read Access Token) on oryven_api.
+        3) Update APP_URL and CORS_ORIGIN to match your CasaOS IP or HTTPS domain.
+        4) After startup, read the one-time setup token from /DATA/AppData/oryven/storage/setup-token.txt
+        and open /setup to create your administrator account.
+  scheme: http
+  port_map: "8080"
+  index: /

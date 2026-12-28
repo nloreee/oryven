@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>oryven_web</Name>
+  <Repository>ghcr.io/nloreee/oryven-web:1.2.3</Repository>
+  <Registry>https://ghcr.io/nloreee/oryven-web</Registry>
+  <Network>oryven_internal</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/nloreee/oryven/issues</Support>
+  <Project>https://oryven.dpdns.org/</Project>
+  <Overview>Oryven Web Frontend (Nginx SPA + reverse proxy for /api/, /api/v1/realtime/ws, /health, and /ready). Oryven is a self-hosted, open-source, multi-user platform for tracking movies, TV shows, and anime. Deploy on the same custom Docker network (oryven_internal) as oryven_postgres, oryven_migrate, oryven_api, and oryven_worker. Official plugins: Wrapped, ICS Calendar, Discord, Watch Providers.</Overview>
+  <Category>MediaApp:Other Productivity:</Category>
+  <WebUI>http://[IP]:[PORT:80]</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/nloreee/oryven/main/infrastructure/templates/unraid/oryven-web.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/nloreee/oryven/main/apps/web/public/icons/icon-512.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Requires a custom Docker bridge network named oryven_internal shared with oryven_postgres (PostgreSQL 18), oryven_migrate, oryven_api, and oryven_worker.</Requires>
+  <Config Name="WebUI Port" Target="80" Default="8080" Mode="tcp" Description="Host port mapped to Oryven Web UI (Nginx container port 80)." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+</Container>

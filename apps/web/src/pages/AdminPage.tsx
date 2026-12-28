@@ -59,7 +59,7 @@ function parseAdminSection(raw: string | undefined): AdminSection {
 }
 
 function formatVersionTag(version: string): string {
-  return version.startsWith("v") ? version : `v${version}`;
+  return /^\d/.test(version) ? `v${version}` : version;
 }
 
 export function AdminPage() {
@@ -442,9 +442,7 @@ export function AdminPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <span className="text-sm font-semibold text-ink">Oryven</span>
             {systemInfo?.version && (
-              <Badge variant="neutral">
-                {/^\d/.test(systemInfo.version) ? `v${systemInfo.version}` : systemInfo.version}
-              </Badge>
+              <Badge variant="neutral">{formatVersionTag(systemInfo.version)}</Badge>
             )}
             <span aria-hidden="true">·</span>
             <span>
