@@ -888,6 +888,95 @@ export function SettingsPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
+                  <Globe className="h-4 w-4 text-accent" />
+                  {t("settings.languageTitle")}
+                </CardTitle>
+                <CardDescription>{t("settings.languageDesc")}</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <fieldset className="flex flex-wrap gap-2 border-0 p-0">
+                  <legend className="sr-only">{t("settings.languageLabel")}</legend>
+                  {availableLocales.map((entry) => {
+                    const selected = locale === entry.code;
+                    return (
+                      <Button
+                        key={entry.code}
+                        type="button"
+                        aria-pressed={selected}
+                        variant={selected ? "primary" : "secondary"}
+                        size="sm"
+                        onClick={() => {
+                          const nextLocale = entry.code as SupportedLocale;
+                          setLocale(nextLocale);
+                          notify(
+                            t("settings.languageUpdated", { language: entry.label }),
+                            "success",
+                          );
+                          void apiClient
+                            .updateMyProfile({ locale: nextLocale })
+                            .then((updated) => setUserProfile(updated))
+                            .catch(() => undefined);
+                        }}
+                      >
+                        {entry.label} ({entry.code.toUpperCase()})
+                      </Button>
+                    );
+                  })}
+                </fieldset>
+              </CardContent>
+            </Card>
+          )}
+
+          {activeTab === "account" && instanceEnabled && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-accent" />
+                  {t("settings.seasonalTitle")}
+                </CardTitle>
+                <CardDescription>{t("settings.seasonalDesc")}</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <label
+                  htmlFor="settings-seasonal-decorations"
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-ink/[0.08] bg-canvas-subtle px-4 py-3 text-sm"
+                >
+                  <span className="font-medium text-ink">{t("settings.seasonalToggleLabel")}</span>
+                  <Checkbox
+                    id="settings-seasonal-decorations"
+                    checked={user?.seasonalDecorationsEnabled !== false}
+                    disabled={savingSeasonal}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setSavingSeasonal(true);
+                      void apiClient
+                        .updateMyProfile({ seasonalDecorationsEnabled: next })
+                        .then((updated) => {
+                          setUserProfile(updated);
+                          notify(
+                            next
+                              ? t("settings.seasonalEnabledToast")
+                              : t("settings.seasonalDisabledToast"),
+                            "success",
+                          );
+                        })
+                        .catch(() => {
+                          notify(t("settings.seasonalFailedToast"), "error");
+                        })
+                        .finally(() => {
+                          setSavingSeasonal(false);
+                        });
+                    }}
+                  />
+                </label>
+              </CardContent>
+            </Card>
+          )}
+
+          {activeTab === "account" && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
                   <Lock className="h-4 w-4 text-accent" />
                   {t("settings.passwordCardTitle")}
                 </CardTitle>
@@ -1015,117 +1104,6 @@ export function SettingsPage() {
           )}
 
           {activeTab === "account" && (
-            <Card className="border-state-crimson/30">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-state-crimson-pale">
-                  <Trash2 className="h-4 w-4" />
-                  {t("settings.deleteAccountTitle")}
-                </CardTitle>
-                <CardDescription>{t("settings.deleteAccountDesc")}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {deleteAccountError && (
-                  <p role="alert" className="text-sm text-state-crimson-pale">
-                    {deleteAccountError}
-                  </p>
-                )}
-                <Button type="button" variant="danger" onClick={() => setDeleteAccountOpen(true)}>
-                  {t("settings.deleteAccountBtn")}
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-
-          {activeTab === "account" && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Globe className="h-4 w-4 text-accent" />
-                  {t("settings.languageTitle")}
-                </CardTitle>
-                <CardDescription>{t("settings.languageDesc")}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <fieldset className="flex flex-wrap gap-2 border-0 p-0">
-                  <legend className="sr-only">{t("settings.languageLabel")}</legend>
-                  {availableLocales.map((entry) => {
-                    const selected = locale === entry.code;
-                    return (
-                      <Button
-                        key={entry.code}
-                        type="button"
-                        aria-pressed={selected}
-                        variant={selected ? "primary" : "secondary"}
-                        size="sm"
-                        onClick={() => {
-                          const nextLocale = entry.code as SupportedLocale;
-                          setLocale(nextLocale);
-                          notify(
-                            t("settings.languageUpdated", { language: entry.label }),
-                            "success",
-                          );
-                          void apiClient
-                            .updateMyProfile({ locale: nextLocale })
-                            .then((updated) => setUserProfile(updated))
-                            .catch(() => undefined);
-                        }}
-                      >
-                        {entry.label} ({entry.code.toUpperCase()})
-                      </Button>
-                    );
-                  })}
-                </fieldset>
-              </CardContent>
-            </Card>
-          )}
-
-          {activeTab === "account" && instanceEnabled && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-accent" />
-                  {t("settings.seasonalTitle")}
-                </CardTitle>
-                <CardDescription>{t("settings.seasonalDesc")}</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <label
-                  htmlFor="settings-seasonal-decorations"
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-ink/[0.08] bg-canvas-subtle px-4 py-3 text-sm"
-                >
-                  <span className="font-medium text-ink">{t("settings.seasonalToggleLabel")}</span>
-                  <Checkbox
-                    id="settings-seasonal-decorations"
-                    checked={user?.seasonalDecorationsEnabled !== false}
-                    disabled={savingSeasonal}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setSavingSeasonal(true);
-                      void apiClient
-                        .updateMyProfile({ seasonalDecorationsEnabled: next })
-                        .then((updated) => {
-                          setUserProfile(updated);
-                          notify(
-                            next
-                              ? t("settings.seasonalEnabledToast")
-                              : t("settings.seasonalDisabledToast"),
-                            "success",
-                          );
-                        })
-                        .catch(() => {
-                          notify(t("settings.seasonalFailedToast"), "error");
-                        })
-                        .finally(() => {
-                          setSavingSeasonal(false);
-                        });
-                    }}
-                  />
-                </label>
-              </CardContent>
-            </Card>
-          )}
-
-          {activeTab === "account" && (
             <Card>
               <CardHeader>
                 <CardTitle>{t("settings.exportTitle")}</CardTitle>
@@ -1184,6 +1162,28 @@ export function SettingsPage() {
                     </div>
                   </div>
                 )}
+              </CardContent>
+            </Card>
+          )}
+
+          {activeTab === "account" && (
+            <Card className="border-state-crimson/30">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-state-crimson-pale">
+                  <Trash2 className="h-4 w-4" />
+                  {t("settings.deleteAccountTitle")}
+                </CardTitle>
+                <CardDescription>{t("settings.deleteAccountDesc")}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {deleteAccountError && (
+                  <p role="alert" className="text-sm text-state-crimson-pale">
+                    {deleteAccountError}
+                  </p>
+                )}
+                <Button type="button" variant="danger" onClick={() => setDeleteAccountOpen(true)}>
+                  {t("settings.deleteAccountBtn")}
+                </Button>
               </CardContent>
             </Card>
           )}

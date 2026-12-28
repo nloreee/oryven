@@ -6,16 +6,22 @@ import {
   buttonVariants,
   Card,
   CardContent,
+  ContextMenu,
   cn,
   EmptyState,
   Skeleton,
   Tabs,
+  useToast,
 } from "@oryven/ui";
 import {
+  Bell,
+  BellRing,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   Compass,
+  Copy,
+  ExternalLink,
   Film,
   List,
   Tv,
@@ -23,9 +29,11 @@ import {
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
 import { MediaRemindersPanel } from "../components/notifications/MediaRemindersPanel.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useActiveReminders } from "../hooks/useActiveReminders.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { mediaDetailPath } from "../lib/media.ts";
@@ -74,8 +82,17 @@ function formatDayHeading(iso: string, locale: string, todayLabel: string): stri
 export function CalendarPage() {
   const { markSessionExpired } = useAuth();
   const { t, locale, formatNumber, formatPlural, formatApiError } = useI18n();
+  const { notify } = useToast();
+  const navigate = useNavigate();
+  const { hasReminderForMedia } = useActiveReminders();
   const [searchParams, setSearchParams] = useSearchParams();
   const now = useMemo(() => new Date(), []);
+  const [reminderRefreshKey, setReminderRefreshKey] = useState(0);
+  const [reminderTarget, setReminderTarget] = useState<{
+    mediaItemId: string;
+    mediaType: "movie" | "tv_show";
+    title: string;
+  } | null>(null);
 
   const [savedView, setSavedView] = useState<CalendarView>(() => readStoredCalendarView());
   const urlViewParam = searchParams.get("view");
@@ -347,62 +364,141 @@ export function CalendarPage() {
                         {formatDayHeading(date, locale, t("calendar.today"))}
                       </h2>
                       <div className="space-y-2">
-                        {dayItems.map((entry) => (
-                          <Link
-                            key={entry.id}
-                            to={mediaDetailPath(entry.mediaItemId, entry.mediaType)}
-                            className="block"
-                          >
-                            <Card className="transition-colors hover:border-ink/40">
-                              <CardContent className="flex items-center justify-between gap-4 pt-4">
-                                <div className="flex min-w-0 items-center gap-3.5">
-                                  <div className="h-14 w-10 shrink-0 overflow-hidden rounded-lg bg-canvas-subtle">
-                                    {entry.posterUrl && (
-                                      <img
-                                        src={entry.posterUrl}
-                                        alt={entry.title}
-                                        loading="lazy"
-                                        decoding="async"
-                                        className="h-full w-full object-cover"
-                                      />
-                                    )}
-                                  </div>
-                                  <div className="min-w-0 space-y-0.5">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="truncate text-sm font-semibold text-ink">
-                                        {entry.title}
-                                      </span>
-                                      {entry.episodeLabel && (
-                                        <Badge variant="accent">{entry.episodeLabel}</Badge>
+                        {dayItems.map((entry) => {
+                          const detailHref = mediaDetailPath(entry.mediaItemId, entry.mediaType);
+                          const hasReminder = hasReminderForMedia(entry.mediaItemId);
+                          const reminderMediaType: "movie" | "tv_show" =
+                            entry.mediaType === "tv_show" ? "tv_show" : "movie";
+                          return (
+                            <ContextMenu
+                              key={entry.id}
+                              title={entry.title}
+                              cancelLabel={t("common.cancel")}
+                              items={[
+                                {
+                                  id: "open",
+                                  label: t("common.openDetails"),
+                                  icon: <ExternalLink className="h-3.5 w-3.5" />,
+                                  onSelect: () => navigate(detailHref),
+                                },
+                                {
+                                  id: "reminder",
+                                  label: hasReminder
+                                    ? t("reminders.editReminderMenu")
+                                    : t("reminders.setReminderMenu"),
+                                  icon: hasReminder ? (
+                                    <BellRing className="h-3.5 w-3.5 text-accent" />
+                                  ) : (
+                                    <Bell className="h-3.5 w-3.5" />
+                                  ),
+                                  onSelect: () =>
+                                    setReminderTarget({
+                                      mediaItemId: entry.mediaItemId,
+                                      mediaType: reminderMediaType,
+                                      title: entry.title,
+                                    }),
+                                },
+                                {
+                                  id: "copy-link",
+                                  label: t("common.copyLink"),
+                                  icon: <Copy className="h-3.5 w-3.5" />,
+                                  separatorBefore: true,
+                                  onSelect: () => {
+                                    void navigator.clipboard?.writeText(
+                                      `${window.location.origin}${detailHref}`,
+                                    );
+                                    notify(t("common.linkCopied"), "info");
+                                  },
+                                },
+                              ]}
+                            >
+                              <Card className="transition-colors hover:border-ink/40">
+                                <CardContent className="flex items-center justify-between gap-3 pt-4">
+                                  <Link
+                                    to={detailHref}
+                                    className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                  >
+                                    <div className="h-14 w-10 shrink-0 overflow-hidden rounded-lg bg-canvas-subtle">
+                                      {entry.posterUrl && (
+                                        <img
+                                          src={entry.posterUrl}
+                                          alt={entry.title}
+                                          loading="lazy"
+                                          decoding="async"
+                                          className="h-full w-full object-cover"
+                                        />
                                       )}
                                     </div>
-                                    {entry.episodeTitle && (
-                                      <p className="truncate text-xs text-ink-secondary">
-                                        {entry.episodeTitle}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="truncate text-sm font-semibold text-ink">
+                                          {entry.title}
+                                        </span>
+                                        {entry.episodeLabel && (
+                                          <Badge variant="accent">{entry.episodeLabel}</Badge>
+                                        )}
+                                      </div>
+                                      {entry.episodeTitle && (
+                                        <p className="truncate text-xs text-ink-secondary">
+                                          {entry.episodeTitle}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </Link>
 
-                                <div className="flex shrink-0 items-center gap-2">
-                                  <Badge variant="neutral">
-                                    {entry.mediaType === "tv_show" ? (
-                                      <>
-                                        <Tv className="h-3 w-3" />
-                                        {t("calendar.episodeBadge")}
-                                      </>
-                                    ) : (
-                                      <>
-                                        <Film className="h-3 w-3" />
-                                        {t("common.movie")}
-                                      </>
-                                    )}
-                                  </Badge>
-                                </div>
-                              </CardContent>
-                            </Card>
-                          </Link>
-                        ))}
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    <Badge variant="neutral" className="hidden sm:inline-flex">
+                                      {entry.mediaType === "tv_show" ? (
+                                        <>
+                                          <Tv className="h-3 w-3" />
+                                          {t("calendar.episodeBadge")}
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Film className="h-3 w-3" />
+                                          {t("common.movie")}
+                                        </>
+                                      )}
+                                    </Badge>
+                                    <Button
+                                      type="button"
+                                      size="icon-sm"
+                                      variant={hasReminder ? "subtle" : "ghost"}
+                                      className={
+                                        hasReminder
+                                          ? "border border-accent/40 bg-accent/15 text-accent-hover hover:bg-accent/25"
+                                          : undefined
+                                      }
+                                      aria-label={
+                                        hasReminder
+                                          ? `${t("reminders.editReminderMenu")}: ${entry.title}`
+                                          : `${t("reminders.setReminderMenu")}: ${entry.title}`
+                                      }
+                                      title={
+                                        hasReminder
+                                          ? t("reminders.editReminderMenu")
+                                          : t("reminders.setReminderMenu")
+                                      }
+                                      onClick={() =>
+                                        setReminderTarget({
+                                          mediaItemId: entry.mediaItemId,
+                                          mediaType: reminderMediaType,
+                                          title: entry.title,
+                                        })
+                                      }
+                                    >
+                                      {hasReminder ? (
+                                        <BellRing className="h-3.5 w-3.5 text-accent" />
+                                      ) : (
+                                        <Bell className="h-3.5 w-3.5" />
+                                      )}
+                                    </Button>
+                                  </div>
+                                </CardContent>
+                              </Card>
+                            </ContextMenu>
+                          );
+                        })}
                       </div>
                     </section>
                   ))}
@@ -452,17 +548,65 @@ export function CalendarPage() {
                                 {cell.day}
                               </div>
                               <div className="space-y-1">
-                                {cell.releases.slice(0, 3).map((rel) => (
-                                  <Link
-                                    key={rel.id}
-                                    to={mediaDetailPath(rel.mediaItemId, rel.mediaType)}
-                                    className="block truncate rounded-md bg-ink/[0.06] px-1.5 py-0.5 text-[11px] text-ink transition-colors hover:bg-ink/25"
-                                    title={`${rel.title}${rel.episodeLabel ? ` ${rel.episodeLabel}` : ""}`}
-                                  >
-                                    {rel.episodeLabel ? `${rel.episodeLabel} ` : ""}
-                                    {rel.title}
-                                  </Link>
-                                ))}
+                                {cell.releases.slice(0, 3).map((rel) => {
+                                  const relHref = mediaDetailPath(rel.mediaItemId, rel.mediaType);
+                                  const relHasReminder = hasReminderForMedia(rel.mediaItemId);
+                                  const relMediaType: "movie" | "tv_show" =
+                                    rel.mediaType === "tv_show" ? "tv_show" : "movie";
+                                  return (
+                                    <ContextMenu
+                                      key={rel.id}
+                                      title={rel.title}
+                                      cancelLabel={t("common.cancel")}
+                                      items={[
+                                        {
+                                          id: "open",
+                                          label: t("common.openDetails"),
+                                          icon: <ExternalLink className="h-3.5 w-3.5" />,
+                                          onSelect: () => navigate(relHref),
+                                        },
+                                        {
+                                          id: "reminder",
+                                          label: relHasReminder
+                                            ? t("reminders.editReminderMenu")
+                                            : t("reminders.setReminderMenu"),
+                                          icon: relHasReminder ? (
+                                            <BellRing className="h-3.5 w-3.5 text-accent" />
+                                          ) : (
+                                            <Bell className="h-3.5 w-3.5" />
+                                          ),
+                                          onSelect: () =>
+                                            setReminderTarget({
+                                              mediaItemId: rel.mediaItemId,
+                                              mediaType: relMediaType,
+                                              title: rel.title,
+                                            }),
+                                        },
+                                        {
+                                          id: "copy-link",
+                                          label: t("common.copyLink"),
+                                          icon: <Copy className="h-3.5 w-3.5" />,
+                                          separatorBefore: true,
+                                          onSelect: () => {
+                                            void navigator.clipboard?.writeText(
+                                              `${window.location.origin}${relHref}`,
+                                            );
+                                            notify(t("common.linkCopied"), "info");
+                                          },
+                                        },
+                                      ]}
+                                    >
+                                      <Link
+                                        to={relHref}
+                                        className="block truncate rounded-md bg-ink/[0.06] px-1.5 py-0.5 text-[11px] text-ink transition-colors hover:bg-ink/25"
+                                        title={`${rel.title}${rel.episodeLabel ? ` ${rel.episodeLabel}` : ""}`}
+                                      >
+                                        {rel.episodeLabel ? `${rel.episodeLabel} ` : ""}
+                                        {rel.title}
+                                      </Link>
+                                    </ContextMenu>
+                                  );
+                                })}
                                 {cell.releases.length > 3 && (
                                   <div className="px-1 text-[10px] text-ink-secondary tabular-nums">
                                     {t("calendar.moreCount", { count: cell.releases.length - 3 })}
@@ -482,7 +626,18 @@ export function CalendarPage() {
         </div>
       )}
 
-      <MediaRemindersPanel />
+      <MediaRemindersPanel key={reminderRefreshKey} />
+
+      {reminderTarget && (
+        <CreateReminderModal
+          open={Boolean(reminderTarget)}
+          onClose={() => setReminderTarget(null)}
+          mediaType={reminderTarget.mediaType}
+          title={reminderTarget.title}
+          mediaItemId={reminderTarget.mediaItemId}
+          onCreated={() => setReminderRefreshKey((k) => k + 1)}
+        />
+      )}
     </div>
   );
 }

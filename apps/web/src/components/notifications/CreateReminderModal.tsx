@@ -4,6 +4,7 @@ import { Bell, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { invalidateActiveReminders } from "../../hooks/useActiveReminders.ts";
 import { useI18n } from "../../i18n/I18nContext.tsx";
+import { getReminderDefaults, setReminderDefaults } from "../../lib/uxPrefs.ts";
 
 export interface ReminderSeasonOption {
   seasonNumber: number;
@@ -95,11 +96,12 @@ export function CreateReminderModal({
         ? (regularSeasons[regularSeasons.length - 1]?.seasonNumber ?? null)
         : (seasons[0]?.seasonNumber ?? null);
     const initialSeason = defaultEpisode?.seasonNumber ?? defaultSeasonNumber ?? latestRegular;
+    const savedDefaults = getReminderDefaults();
     setSeasonNumber(initialSeason);
     setEpisodeId(defaultEpisode?.id ?? "");
-    setOffsetDays(0);
-    setNotifyTime("09:00");
-    setChannelId("");
+    setOffsetDays(savedDefaults.offsetDays);
+    setNotifyTime(savedDefaults.notifyTime);
+    setChannelId(savedDefaults.channelId);
     setNote("");
     setExistingReminderId(null);
     setReplacingOtherReminder(false);
@@ -126,7 +128,12 @@ export function CreateReminderModal({
         ]);
         if (chRes.ok) {
           const data = (await chRes.json()) as { items?: NotificationChannelDto[] };
-          setChannels((data.items ?? []).filter((ch) => ch.enabled));
+          const enabledChannels = (data.items ?? []).filter((ch) => ch.enabled);
+          setChannels(enabledChannels);
+          // Clear saved default channelId if that channel no longer exists or was disabled
+          setChannelId((curr) =>
+            curr && !enabledChannels.some((ch) => ch.id === curr) ? "" : curr,
+          );
         }
         if (remRes?.ok) {
           const remData = (await remRes.json()) as { items?: MediaReminderDto[] };
@@ -238,12 +245,13 @@ export function CreateReminderModal({
         return;
       }
 
+      const normalizedTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(notifyTime) ? notifyTime : "09:00";
       const payload: Record<string, unknown> = {
         mediaItemId: targetMediaId,
         scope: mediaType === "movie" ? "media" : scope,
         channelId: channelId || null,
         offsetDays,
-        notifyTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(notifyTime) ? notifyTime : "09:00",
+        notifyTime: normalizedTime,
         note: note.trim() || null,
       };
 
@@ -267,6 +275,11 @@ export function CreateReminderModal({
         return;
       }
 
+      setReminderDefaults({
+        offsetDays,
+        notifyTime: normalizedTime,
+        channelId: channelId || "",
+      });
       notify(
         existingReminderId || res.status === 200
           ? t("reminders.updatedToast")

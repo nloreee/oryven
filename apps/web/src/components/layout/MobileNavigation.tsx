@@ -1,10 +1,11 @@
 import { isAdminRole, type UserProfile } from "@oryven/shared";
-import { Avatar, cn } from "@oryven/ui";
+import { Avatar, cn, useToast } from "@oryven/ui";
 import {
   BarChart3,
   Calendar,
   ChevronRight,
   Compass,
+  Globe,
   Home,
   LayoutGrid,
   Library,
@@ -19,8 +20,9 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import type { TranslationKey } from "../../i18n/I18nContext.tsx";
-import { useI18n } from "../../i18n/I18nContext.tsx";
+import { useAuth } from "../../contexts/AuthContext.tsx";
+import { type SupportedLocale, type TranslationKey, useI18n } from "../../i18n/I18nContext.tsx";
+import { apiClient } from "../../lib/api.ts";
 import { NotificationBell } from "./NotificationBell.tsx";
 
 export interface MobileNavItem {
@@ -58,7 +60,9 @@ export function MobileNavigation({
   onOpenQuickAdd,
 }: MobileNavigationProps) {
   const location = useLocation();
-  const { t } = useI18n();
+  const { setUserProfile } = useAuth();
+  const { t, locale, availableLocales, setLocale } = useI18n();
+  const { notify } = useToast();
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [mobileHeaderCompact, setMobileHeaderCompact] = useState(false);
   const moreSheetRef = useRef<HTMLDivElement>(null);
@@ -154,34 +158,54 @@ export function MobileNavigation({
 
   return (
     <>
-      {/* Mobile & PWA Top Bar: Scroll-Triggered Context Pill */}
+      {/* Mobile & PWA Top Bar: Scroll-Triggered Context Pill + 1-tap Search Orb */}
       <div
-        className="pointer-events-none fixed inset-x-0 top-0 z-30 flex transform-gpu items-center justify-center px-4 lg:hidden"
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 flex transform-gpu items-center justify-center gap-2 px-4 lg:hidden"
         style={{ paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
       >
         <AnimatePresence initial={false}>
           {mobileHeaderCompact && (
-            <m.button
-              key="mobile-context-pill"
-              type="button"
-              aria-label={t("nav.backToTopAria")}
-              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            <m.div
+              key="mobile-context-pill-group"
               initial={{ opacity: 0, y: -16, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -12, scale: 0.95 }}
-              whileTap={{ scale: 0.95 }}
               transition={{ duration: 0.24, ease: [0.19, 1, 0.22, 1] }}
-              className="oryven-dock pointer-events-auto inline-flex h-9 max-w-[min(72vw,260px)] cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 text-xs font-semibold tracking-tight text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="pointer-events-auto flex items-center gap-1.5"
             >
-              <img
-                src="/favicon.svg?v=3"
-                alt=""
-                width={18}
-                height={18}
-                className="h-[18px] w-[18px] shrink-0"
-              />
-              <span className="truncate">{activePillLabel}</span>
-            </m.button>
+              <m.button
+                type="button"
+                aria-label={t("nav.backToTopAria")}
+                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                whileTap={{ scale: 0.95 }}
+                className="oryven-dock inline-flex h-9 max-w-[min(62vw,220px)] cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 text-xs font-semibold tracking-tight text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <img
+                  src="/favicon.svg?v=3"
+                  alt=""
+                  width={18}
+                  height={18}
+                  className="h-[18px] w-[18px] shrink-0"
+                />
+                <span className="truncate">{activePillLabel}</span>
+              </m.button>
+              <button
+                type="button"
+                aria-label={t("nav.searchAria")}
+                onClick={onOpenCommand}
+                className="oryven-dock inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-ink-secondary transition-colors hover:text-ink active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Search className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={t("quickAdd.title")}
+                onClick={onOpenQuickAdd}
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-ink shadow-[0_2px_10px_rgba(229,160,13,0.3)] transition-colors hover:bg-accent-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+              </button>
+            </m.div>
           )}
         </AnimatePresence>
       </div>
@@ -334,6 +358,36 @@ export function MobileNavigation({
                 )}
 
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {availableLocales.length > 1 &&
+                    (() => {
+                      const nextLoc =
+                        availableLocales.find((l) => l.code !== locale) ?? availableLocales[0];
+                      if (!nextLoc) return null;
+                      return (
+                        <button
+                          type="button"
+                          aria-label={t("commandPalette.switchLanguageTo", {
+                            language: nextLoc.label,
+                          })}
+                          onClick={() => {
+                            const nextLocale = nextLoc.code as SupportedLocale;
+                            setLocale(nextLocale);
+                            notify(
+                              t("settings.languageUpdated", { language: nextLoc.label }),
+                              "success",
+                            );
+                            void apiClient
+                              .updateMyProfile({ locale: nextLocale })
+                              .then((updated) => setUserProfile(updated))
+                              .catch(() => undefined);
+                          }}
+                          className="inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1 rounded-full border border-ink/[0.09] bg-surface px-2.5 text-[11px] font-semibold text-ink-secondary uppercase transition-colors hover:border-ink/[0.2] hover:text-ink"
+                        >
+                          <Globe className="h-3.5 w-3.5" />
+                          <span>{locale}</span>
+                        </button>
+                      );
+                    })()}
                   {user && (
                     <NotificationBell
                       variant="mobile-sheet"

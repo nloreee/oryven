@@ -28,12 +28,14 @@ import {
 } from "@oryven/ui";
 import {
   AlertCircle,
+  Ban,
   Bell,
   BellRing,
   Bookmark,
   Check,
   CheckCircle2,
   CheckSquare,
+  Clock,
   Compass,
   Copy,
   ExternalLink,
@@ -42,6 +44,7 @@ import {
   LayoutGrid,
   Library,
   List,
+  PauseCircle,
   PlayCircle,
   Plus,
   Search,
@@ -56,6 +59,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { AddToCollectionDialog } from "../components/media/AddToCollectionDialog.tsx";
 import { MediaCard } from "../components/media/MediaCard.tsx";
 import { QuickAddModal } from "../components/media/QuickAddModal.tsx";
 import { CreateReminderModal } from "../components/notifications/CreateReminderModal.tsx";
@@ -71,6 +75,13 @@ import {
   mediaDetailPath,
   normalizeDisplayMediaType,
 } from "../lib/media.ts";
+import {
+  applyStoreOverlayToEntries,
+  hydrateLibraryEntries,
+  patchLibraryEntryOptimistic,
+  removeLibraryEntryOptimistic,
+  useMediaStoreVersion,
+} from "../lib/mediaStore.ts";
 import { type RealtimeBatch, useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 type ViewMode = "grid" | "list" | "table";
@@ -114,6 +125,7 @@ export function LibraryPage() {
   const { notify } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const mediaStoreVersion = useMediaStoreVersion();
 
   const statusFilter = parseStatus(searchParams.get("status"));
   const mediaTypeFilter = parseMediaTypeFilter(searchParams.get("type"));
@@ -149,6 +161,10 @@ export function LibraryPage() {
   const [reminderTarget, setReminderTarget] = useState<{
     mediaItemId: string;
     mediaType: "movie" | "tv_show";
+    title: string;
+  } | null>(null);
+  const [collectionTarget, setCollectionTarget] = useState<{
+    mediaItemId: string;
     title: string;
   } | null>(null);
   const { hasReminderForMedia } = useActiveReminders();
@@ -283,6 +299,7 @@ export function LibraryPage() {
           sort,
         });
         if (seq !== fetchSeqRef.current) return;
+        hydrateLibraryEntries(response.items);
         setData(response);
       } catch (err) {
         if (seq !== fetchSeqRef.current) return;
@@ -370,7 +387,12 @@ export function LibraryPage() {
   }, [selectMode, collections.length]);
 
   const filteredItems = useMemo(() => {
-    const items = data?.items ?? [];
+    void mediaStoreVersion;
+    const items = applyStoreOverlayToEntries(data?.items ?? []).filter((entry) => {
+      if (statusFilter !== "all" && entry.status !== statusFilter) return false;
+      if (watchlistOnly && !entry.inWatchlist) return false;
+      return true;
+    });
     const trimmedYear = yearFilter.trim();
     if (!trimmedYear || /^\d{4}$/.test(trimmedYear)) {
       return items;
@@ -379,7 +401,7 @@ export function LibraryPage() {
       const yr = entry.mediaItem?.releaseDate?.slice(0, 4) ?? "";
       return yr.startsWith(trimmedYear);
     });
-  }, [data?.items, yearFilter]);
+  }, [data?.items, yearFilter, statusFilter, watchlistOnly, mediaStoreVersion]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -403,16 +425,59 @@ export function LibraryPage() {
     patch: { status?: LibraryStatus; inWatchlist?: boolean },
     msg: string,
   ) => {
+    const prevData = data;
+    const rollbackStore = patchLibraryEntryOptimistic(entry, patch);
+    // Optimistically patch the local list immediately (and prune if active filter excludes the new state)
+    setData((prev) => {
+      if (!prev) return prev;
+      const updatedItems = prev.items
+        .map((item) =>
+          item.id === entry.id
+            ? {
+                ...item,
+                ...(patch.status !== undefined ? { status: patch.status } : {}),
+                ...(patch.inWatchlist !== undefined ? { inWatchlist: patch.inWatchlist } : {}),
+              }
+            : item,
+        )
+        .filter((item) => {
+          if (statusFilter !== "all" && item.status !== statusFilter) return false;
+          if (watchlistOnly && !item.inWatchlist) return false;
+          return true;
+        });
+      const removedByFilter = updatedItems.length !== prev.items.length;
+      return {
+        ...prev,
+        items: updatedItems,
+        pagination: removedByFilter
+          ? { ...prev.pagination, totalItems: Math.max(0, prev.pagination.totalItems - 1) }
+          : prev.pagination,
+      };
+    });
     try {
       await apiClient.updateLibraryEntry(entry.id, patch);
       notify(msg, "success");
-      await fetchLibrary(true);
     } catch (err) {
+      rollbackStore();
+      setData(prevData);
       notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
     }
   };
 
   const handleQuickRemove = async (entry: LibraryEntry) => {
+    const prevData = data;
+    const rollbackStore = removeLibraryEntryOptimistic(entry);
+    setData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: prev.items.filter((item) => item.id !== entry.id),
+        pagination: {
+          ...prev.pagination,
+          totalItems: Math.max(0, prev.pagination.totalItems - 1),
+        },
+      };
+    });
     try {
       await apiClient.deleteLibraryEntry(entry.id);
       notify(
@@ -421,8 +486,9 @@ export function LibraryPage() {
         }),
         "info",
       );
-      await fetchLibrary(true);
     } catch (err) {
+      rollbackStore();
+      setData(prevData);
       notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
     }
   };
@@ -506,6 +572,7 @@ export function LibraryPage() {
 
   const buildItemContextActions = (entry: LibraryEntry): ContextMenuAction[] => {
     const media = entry.mediaItem;
+    const title = media?.title ?? t("common.untitled");
     const href = mediaDetailPath(entry.mediaItemId, media?.mediaType);
     const hasReminder = hasReminderForMedia(entry.mediaItemId);
     const reminderMediaType: "movie" | "tv_show" =
@@ -516,6 +583,16 @@ export function LibraryPage() {
         label: t("common.openDetails"),
         icon: <ExternalLink className="h-3.5 w-3.5" />,
         onSelect: () => navigate(href),
+      },
+      {
+        id: "add-collection",
+        label: t("detail.addToCollection"),
+        icon: <FolderPlus className="h-3.5 w-3.5" />,
+        onSelect: () =>
+          setCollectionTarget({
+            mediaItemId: entry.mediaItemId,
+            title,
+          }),
       },
       {
         id: "reminder",
@@ -529,8 +606,24 @@ export function LibraryPage() {
           setReminderTarget({
             mediaItemId: entry.mediaItemId,
             mediaType: reminderMediaType,
-            title: media?.title ?? t("common.untitled"),
+            title,
           }),
+      },
+      {
+        id: "in_progress",
+        label: t("discover.markInProgress"),
+        icon: <PlayCircle className="h-3.5 w-3.5" />,
+        disabled: entry.status === "in_progress",
+        separatorBefore: true,
+        onSelect: () =>
+          void handleQuickUpdate(
+            entry,
+            { status: "in_progress" },
+            t("library.statusUpdatedToast", {
+              title,
+              status: t(LIBRARY_STATUS_I18N_KEY.in_progress),
+            }),
+          ),
       },
       {
         id: "complete",
@@ -538,37 +631,69 @@ export function LibraryPage() {
         icon: <CheckCircle2 className="h-3.5 w-3.5" />,
         disabled: entry.status === "completed",
         onSelect: () =>
-          void handleQuickUpdate(entry, { status: "completed" }, t("discover.markCompleted")),
+          void handleQuickUpdate(
+            entry,
+            { status: "completed", inWatchlist: false },
+            t("library.statusUpdatedToast", {
+              title,
+              status: t(LIBRARY_STATUS_I18N_KEY.completed),
+            }),
+          ),
       },
       {
-        id: "in_progress",
-        label: t("discover.markInProgress"),
-        icon: <PlayCircle className="h-3.5 w-3.5" />,
-        disabled: entry.status === "in_progress",
+        id: "paused",
+        label: t("library.markOnHold"),
+        icon: <PauseCircle className="h-3.5 w-3.5" />,
+        disabled: entry.status === "paused",
         onSelect: () =>
-          void handleQuickUpdate(entry, { status: "in_progress" }, t("discover.markInProgress")),
+          void handleQuickUpdate(
+            entry,
+            { status: "paused" },
+            t("library.statusUpdatedToast", {
+              title,
+              status: t(LIBRARY_STATUS_I18N_KEY.paused),
+            }),
+          ),
+      },
+      {
+        id: "planned",
+        label: t("library.markPlanned"),
+        icon: <Clock className="h-3.5 w-3.5" />,
+        disabled: entry.status === "planned",
+        onSelect: () =>
+          void handleQuickUpdate(
+            entry,
+            { status: "planned" },
+            t("library.statusUpdatedToast", {
+              title,
+              status: t(LIBRARY_STATUS_I18N_KEY.planned),
+            }),
+          ),
       },
       {
         id: "dropped",
         label: t("library.markDropped"),
-        icon: <X className="h-3.5 w-3.5" />,
+        icon: <Ban className="h-3.5 w-3.5" />,
         disabled: entry.status === "dropped",
         onSelect: () =>
           void handleQuickUpdate(
             entry,
             { status: "dropped", inWatchlist: false },
-            "Marked as dropped. Watch history preserved.",
+            t("library.markedDroppedToast"),
           ),
       },
       {
         id: "watchlist",
         label: entry.inWatchlist ? t("library.removeFromWatchlist") : t("library.addToWatchlist"),
         icon: <Bookmark className="h-3.5 w-3.5" />,
+        separatorBefore: true,
         onSelect: () =>
           void handleQuickUpdate(
             entry,
             { inWatchlist: !entry.inWatchlist },
-            entry.inWatchlist ? "Removed from watchlist." : "Added to watchlist.",
+            entry.inWatchlist
+              ? t("library.removedFromWatchlistToast")
+              : t("library.addedToWatchlistToast"),
           ),
       },
       {
@@ -812,8 +937,22 @@ export function LibraryPage() {
                 setPage(1);
               }}
               placeholder={t("library.filterPlaceholder")}
-              className="pl-10"
+              className="pr-10 pl-10"
             />
+            {searchText && (
+              <button
+                type="button"
+                aria-label={t("common.clearSearch")}
+                onClick={() => {
+                  setSearchText("");
+                  setDebouncedSearch("");
+                  setPage(1);
+                }}
+                className="absolute top-1/2 right-1 inline-flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-ink/[0.07] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           {/* Mobile compact filter sheet trigger */}
@@ -1312,7 +1451,33 @@ export function LibraryPage() {
                       {formatReleaseYear(media?.releaseDate) ?? "—"}
                     </td>
                     <td className="px-3 py-3">
-                      <Badge variant="neutral">{t(LIBRARY_STATUS_I18N_KEY[entry.status])}</Badge>
+                      <Select
+                        aria-label={`${t("library.colStatus")} — ${title}`}
+                        value={entry.status}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value as LibraryStatus;
+                          void handleQuickUpdate(
+                            entry,
+                            {
+                              status: nextStatus,
+                              ...(nextStatus === "dropped" || nextStatus === "completed"
+                                ? { inWatchlist: false }
+                                : {}),
+                            },
+                            t("library.statusUpdatedToast", {
+                              title,
+                              status: t(LIBRARY_STATUS_I18N_KEY[nextStatus]),
+                            }),
+                          );
+                        }}
+                        className="min-h-8 w-36 py-1 text-xs"
+                      >
+                        {LIBRARY_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {t(LIBRARY_STATUS_I18N_KEY[opt.value])}
+                          </option>
+                        ))}
+                      </Select>
                     </td>
                     <td className="px-3 py-3 font-medium text-ink">
                       {entry.rating !== null ? `★ ${entry.rating}/10` : "—"}
@@ -1390,6 +1555,17 @@ export function LibraryPage() {
           mediaType={reminderTarget.mediaType}
           title={reminderTarget.title}
           mediaItemId={reminderTarget.mediaItemId}
+        />
+      )}
+
+      {collectionTarget && (
+        <AddToCollectionDialog
+          open={Boolean(collectionTarget)}
+          onClose={() => setCollectionTarget(null)}
+          title={collectionTarget.title}
+          mediaItemId={collectionTarget.mediaItemId}
+          ensureLocalMediaItemId={async () => collectionTarget.mediaItemId}
+          onUnauthorized={markSessionExpired}
         />
       )}
     </div>
