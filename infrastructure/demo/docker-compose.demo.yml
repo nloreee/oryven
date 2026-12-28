@@ -170,6 +170,27 @@ services:
         max-size: "5m"
         max-file: "3"
 
+  # One-shot monthly catalog snapshot refresher (never starts with `up -d`; 0 idle RAM/CPU)
+  # Run with: DEMO_TMDB_API_KEY=... docker compose -p oryven-demo --profile snapshot -f docker-compose.demo.yml run --rm demo_snapshot_refresh
+  demo_snapshot_refresh:
+    image: oven/bun:1.5-alpine
+    container_name: oryven_demo_snapshot_refresh
+    profiles: ["snapshot"]
+    restart: "no"
+    working_dir: /work
+    environment:
+      TMDB_API_KEY: ${DEMO_TMDB_API_KEY:-}
+    volumes:
+      - ./catalog-snapshot.json:/work/catalog-snapshot.json
+      - ../../scripts/generate-demo-catalog-snapshot.ts:/work/generate-demo-catalog-snapshot.ts:ro
+    command:
+      [
+        "bun",
+        "/work/generate-demo-catalog-snapshot.ts",
+        "--out",
+        "/work/catalog-snapshot.json",
+      ]
+
 networks:
   oryven_demo_internal:
     driver: bridge

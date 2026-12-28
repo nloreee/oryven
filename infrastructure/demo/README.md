@@ -29,12 +29,15 @@ Point your reverse proxy (e.g., `demo.oryven.dpdns.org`) to `http://127.0.0.1:80
 The demo never calls TMDB or AniList on visitor requests. To refresh the local ~500-media snapshot once a month (e.g., via cron on the 1st of each month):
 
 ```bash
+# Option A: Using Bun directly on the host
 TMDB_API_KEY="your_offline_job_key" \
   bun scripts/generate-demo-catalog-snapshot.ts \
   --out infrastructure/demo/catalog-snapshot.json
 
-# Reload the API container to pick up the refreshed snapshot (optional; zero downtime if skipped)
 docker compose -p oryven-demo -f infrastructure/demo/docker-compose.demo.yml restart oryven_demo_api
+
+# Option B: One-shot Docker Compose profile (no Bun needed on the host)
+DEMO_TMDB_API_KEY="your_offline_job_key" ./refresh-snapshot.sh
 ```
 
 If TMDB is unreachable during the monthly refresh, the script exits non-zero and preserves the previous valid `catalog-snapshot.json`.
