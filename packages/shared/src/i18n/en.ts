@@ -2184,6 +2184,7 @@ export const en = {
   errors: {
     UNAUTHORIZED: "Your session has expired. Please sign in again.",
     FORBIDDEN: "You do not have permission to perform this action.",
+    DEMO_RESTRICTED: "This action is disabled in demo mode.",
     NOT_FOUND: "The requested item could not be found.",
     CONFLICT: "This action conflicts with the current state.",
     GONE: "This resource is no longer available.",
