@@ -10,6 +10,7 @@ import { createErrorHandler, createNotFoundHandler } from "./middleware/error-ha
 import { createRateLimitMiddleware } from "./middleware/rate-limit.ts";
 import { createRequestLoggerMiddleware } from "./middleware/request-logger.ts";
 import { registerActivityRoutes } from "./modules/activity/routes.ts";
+import type { AniListAnimeSummary, MetadataProviderAdapter } from "./modules/anime/anilist.ts";
 import { registerAnimeRoutes } from "./modules/anime/routes.ts";
 import { createAuditMiddleware } from "./modules/audit/middleware.ts";
 import { registerAuditRoutes } from "./modules/audit/routes.ts";
@@ -24,6 +25,12 @@ import { registerCalendarRoutes } from "./modules/calendar/routes.ts";
 import { registerCatalogRoutes } from "./modules/catalog/routes.ts";
 import { registerCollectionsRoutes } from "./modules/collections/routes.ts";
 import { registerCommunityRoutes } from "./modules/community/routes.ts";
+import { createDemoRestrictionMiddleware } from "./modules/demo/middleware.ts";
+import { registerDemoRoutes } from "./modules/demo/routes.ts";
+import { SnapshotAniListAdapter } from "./modules/demo/snapshot-anilist.ts";
+import { loadDemoCatalogSnapshot } from "./modules/demo/snapshot-loader.ts";
+import { SnapshotTmdbAdapter } from "./modules/demo/snapshot-tmdb.ts";
+import type { DemoCatalogSnapshot } from "./modules/demo/snapshot-types.ts";
 import { registerEmailRoutes } from "./modules/email/routes.ts";
 import { registerExportRoutes } from "./modules/export/routes.ts";
 import { registerHealthRoutes } from "./modules/health/routes.ts";
@@ -57,12 +64,19 @@ export interface CreateAppOptions {
   oidcProvider?: OidcProviderClient;
   oidcRedirectUri?: string;
   tmdbAdapter?: TmdbAdapterClient;
+  anilistAdapter?: MetadataProviderAdapter<AniListAnimeSummary, AniListAnimeSummary>;
   dataDir?: string;
   sessionCookieName?: string;
   sessionCookieSecure?: boolean;
   sessionTtlSeconds?: number;
   githubOAuthClientId?: string;
   githubOAuthClientSecret?: string;
+  demoMode?: boolean;
+  demoSnapshot?: DemoCatalogSnapshot;
+  demoSessionTtlMinutes?: number;
+  demoMaxSessions?: number;
+  demoResetIntervalMinutes?: number;
+  demoResetSecret?: string;
 }
 
 /**
@@ -152,7 +166,9 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
 
   registerHealthRoutes(app, {
     version: options.version,
-    publicRegistrationEnabled: options.publicRegistrationEnabled,
+    publicRegistrationEnabled: options.demoMode ? false : options.publicRegistrationEnabled,
+    demoMode: options.demoMode,
+    demoResetIntervalMinutes: options.demoResetIntervalMinutes,
     legalControllerName: options.legalControllerName ?? null,
     legalContactEmail: options.legalContactEmail ?? null,
     checkDatabase: options.checkDatabase,
@@ -178,6 +194,10 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
     app.use("/api/v1/auth/email-change/confirm", authRateLimiter);
     app.use("/api/v1/bootstrap/start", authRateLimiter);
     app.use("/api/v1/bootstrap/local", authRateLimiter);
+    if (options.demoMode) {
+      app.use("/api/v1/demo/session", authRateLimiter);
+      app.use("/api/v1/*", createDemoRestrictionMiddleware());
+    }
     app.use(
       "/api/v1/*",
       createCsrfMiddleware({
@@ -240,7 +260,30 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
       requireAuth,
     });
 
-    const tmdb = options.tmdbAdapter ?? new TmdbProviderAdapter();
+    const demoSnapshot = options.demoMode
+      ? (options.demoSnapshot ?? loadDemoCatalogSnapshot(undefined, options.logger))
+      : null;
+
+    if (options.demoMode && demoSnapshot) {
+      registerDemoRoutes(app, {
+        db: options.db,
+        snapshot: demoSnapshot,
+        sessionCookieName: cookieName,
+        sessionCookieSecure: options.sessionCookieSecure ?? false,
+        sessionTtlMinutes: options.demoSessionTtlMinutes ?? 120,
+        maxSessions: options.demoMaxSessions ?? 200,
+        resetIntervalMinutes: options.demoResetIntervalMinutes ?? 60,
+        resetSecret: options.demoResetSecret,
+        logger: options.logger,
+      });
+    }
+
+    const tmdb =
+      options.tmdbAdapter ??
+      (demoSnapshot ? new SnapshotTmdbAdapter(demoSnapshot) : new TmdbProviderAdapter());
+    const anilist =
+      options.anilistAdapter ??
+      (demoSnapshot ? new SnapshotAniListAdapter(demoSnapshot) : undefined);
 
     registerMoviesRoutes(app, {
       db: options.db,
@@ -257,6 +300,7 @@ export function createApp(options: CreateAppOptions): OpenAPIHono<AppEnv> {
     registerAnimeRoutes(app, {
       db: options.db,
       requireAuth,
+      anilist,
     });
 
     registerActivityRoutes(app, {

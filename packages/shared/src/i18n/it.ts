@@ -2399,4 +2399,23 @@ export const it: TranslationDictionary = {
     minute: "Min",
     now: "Adesso",
   },
+  demo: {
+    badge: "Demo",
+    bannerText:
+      "Demo — i dati si resettano periodicamente. Le tue modifiche restano nella tua sandbox privata.",
+    bannerTextShort: "Demo — reset periodico",
+    selfHostCta: "Self-hosta ora",
+    switchPersona: "Passa a {{name}}",
+    switching: "Cambio profilo…",
+    loginTitle: "Prova la Demo Live di Oryven",
+    loginSubtitle:
+      "Esplora l'esperienza self-hosted completa in una sandbox isolata con film, serie, anime, calendario e community di esempio.",
+    enterDemoCta: "Entra nella Demo",
+    enterAsAlex: "Continua come Alex (Sci-Fi & Serie)",
+    enterAsMaya: "Prova come Maya (Admin Sola Lettura · Anime)",
+    entering: "Preparazione sandbox…",
+    loginNote:
+      "Nessuna registrazione o email richiesta. Le modifiche restano isolate nella tua sessione e vengono resettate automaticamente.",
+    restrictedAction: "Questa azione è disabilitata nella demo pubblica.",
+  },
 };

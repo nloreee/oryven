@@ -41,6 +41,7 @@ import { isTextInputFocused, useRealtimeRefresh } from "../../realtime/RealtimeC
 import { QuickAddModal } from "../media/QuickAddModal.tsx";
 import { SeasonalBrandAccent } from "../seasonal/SeasonalBrandAccent.tsx";
 import { CommandPalette } from "./CommandPalette.tsx";
+import { DemoBanner } from "./DemoBanner.tsx";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog.tsx";
 import { MobileNavigation } from "./MobileNavigation.tsx";
 import { NotificationBell } from "./NotificationBell.tsx";
@@ -882,6 +883,7 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
           collapsed ? "lg:pl-[72px]" : "lg:pl-60",
         )}
       >
+        <DemoBanner />
         {/* Mobile & PWA Top Utility Bar: 1-tap Search, Quick Add & Notifications (hands off cleanly to scroll pill) */}
         <header className="flex h-13 items-center justify-between gap-2 border-b border-ink/[0.08] bg-canvas/85 px-4 backdrop-blur-md lg:hidden">
           <OryvenBrand />

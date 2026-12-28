@@ -391,6 +391,13 @@ export class OryvenApiClient {
     return this.request("/api/v1/system");
   }
 
+  async createDemoSession(persona?: "alex" | "maya"): Promise<AuthMeResponse> {
+    return this.request("/api/v1/demo/session", {
+      method: "POST",
+      body: JSON.stringify(persona ? { persona } : {}),
+    });
+  }
+
   async getBootstrapStatus(): Promise<BootstrapStatusResponse> {
     return this.request("/api/v1/bootstrap/status");
   }

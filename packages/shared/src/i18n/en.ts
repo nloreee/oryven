@@ -2365,6 +2365,24 @@ export const en = {
     minute: "Min",
     now: "Now",
   },
+  demo: {
+    badge: "Demo",
+    bannerText: "Demo — data resets regularly. Your changes stay in your private sandbox.",
+    bannerTextShort: "Demo — resets regularly",
+    selfHostCta: "Self-host now",
+    switchPersona: "Switch to {{name}}",
+    switching: "Switching…",
+    loginTitle: "Try the Oryven Live Demo",
+    loginSubtitle:
+      "Explore the full self-hosted experience in an isolated sandbox with sample movies, series, anime, calendar, and community.",
+    enterDemoCta: "Enter Demo",
+    enterAsAlex: "Continue as Alex (Sci-Fi & TV)",
+    enterAsMaya: "Try as Maya (Admin Read-Only · Anime)",
+    entering: "Preparing sandbox…",
+    loginNote:
+      "No registration or email required. Your edits stay isolated in your session and reset automatically.",
+    restrictedAction: "This action is disabled in the public demo.",
+  },
 } as const;
 
 type DeepStringify<T> = {
