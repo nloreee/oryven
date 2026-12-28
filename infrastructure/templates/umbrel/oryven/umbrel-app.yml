@@ -1,0 +1,43 @@
+manifestVersion: 1.1
+id: oryven
+category: media
+name: Oryven
+version: "1.2.3"
+tagline: Self-hosted tracker for movies, TV shows, and anime
+icon: https://raw.githubusercontent.com/nloreee/oryven/main/apps/web/public/icons/icon-512.png
+description: >-
+  Oryven is an open-source, self-hosted, multi-user platform for organizing and
+  tracking movies, TV shows, and anime. Keep your viewing history on your own
+  hardware with zero subscriptions.
+
+
+  Key features include Continue Watching and Next Up episode queues, a release
+  schedule calendar with personal reminders, collaborative collections,
+  community feeds and reviews, viewing statistics, a mobile-first PWA,
+  PostgreSQL 18 Row Level Security (RLS) multi-user isolation, and sandboxed
+  official plugins (Wrapped, ICS Calendar, Discord, and Watch Providers).
+
+
+  First-time setup: After installing, open Oryven and visit /setup. Retrieve the
+  one-time setup token from your app data directory at
+  storage/setup-token.txt, create your administrator account, and configure a
+  free TMDB API key in the compose environment for metadata search.
+developer: nloreee
+website: https://oryven.dpdns.org/
+dependencies: []
+repo: https://github.com/nloreee/oryven
+support: https://github.com/nloreee/oryven/issues
+port: 8080
+gallery:
+  - https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/v1.2/home-desktop.png
+  - https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/v1.2/library-desktop.png
+  - https://raw.githubusercontent.com/nloreee/oryven/main/docs/assets/showcase/v1.2/calendar-desktop.png
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+releaseNotes: >-
+  v1.2.3 brings release-driven media reminders, improved notifications inbox,
+  PostgreSQL 18 RLS hardening, updated mobile PWA navigation, and official
+  public plugin support (Wrapped, ICS Calendar, Discord, Watch Providers).
+submitter: nloreee
+submission: https://github.com/nloreee/oryven

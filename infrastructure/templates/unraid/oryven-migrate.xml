@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>oryven_migrate</Name>
+  <Repository>ghcr.io/nloreee/oryven-api:1.2.3</Repository>
+  <Registry>https://ghcr.io/nloreee/oryven-api</Registry>
+  <Network>oryven_internal</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/nloreee/oryven/issues</Support>
+  <Project>https://oryven.dpdns.org/</Project>
+  <Overview>Oryven One-Shot Database Migrator. Applies Drizzle SQL migrations and configures the non-superuser PostgreSQL RLS runtime role (oryven_app). Run once before starting oryven_api and oryven_worker, and re-run on each version upgrade. Exits with code 0 on success.</Overview>
+  <Category>MediaApp:Other Productivity:</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/nloreee/oryven/main/infrastructure/templates/unraid/oryven-migrate.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/nloreee/oryven/main/apps/web/public/icons/icon-512.png</Icon>
+  <ExtraParams>--restart=no</ExtraParams>
+  <PostArgs>bun ./dist/migrate.js</PostArgs>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Requires a running PostgreSQL 18 container named oryven_postgres on the shared oryven_internal Docker network.</Requires>
+  <Config Name="Owner Database URL" Target="DATABASE_URL" Default="postgres://oryven:oryven@oryven_postgres:5432/oryven" Mode="" Description="PostgreSQL owner/superuser connection string used exclusively for running migrations." Type="Variable" Display="always" Required="true" Mask="true">postgres://oryven:oryven@oryven_postgres:5432/oryven</Config>
+  <Config Name="App Runtime Role" Target="POSTGRES_APP_USER" Default="oryven_app" Mode="" Description="Non-superuser runtime role created/updated for oryven_api and oryven_worker." Type="Variable" Display="always" Required="true" Mask="false">oryven_app</Config>
+  <Config Name="App Runtime Password" Target="POSTGRES_APP_PASSWORD" Default="oryven_app_change_me" Mode="" Description="Password assigned to POSTGRES_APP_USER (must match DATABASE_URL in oryven_api and oryven_worker)." Type="Variable" Display="always" Required="true" Mask="true">oryven_app_change_me</Config>
+  <Config Name="Migrations Directory" Target="MIGRATIONS_DIR" Default="/app/drizzle" Mode="" Description="Path to SQL migrations inside the container image." Type="Variable" Display="advanced" Required="true" Mask="false">/app/drizzle</Config>
+</Container>
