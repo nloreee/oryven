@@ -118,6 +118,9 @@ export function DiscoverPage() {
   const [animeResults, setAnimeResults] = useState<AnimeDiscoverResponse | null>(null);
   const [importingAnilistId, setImportingAnilistId] = useState<string | null>(null);
   const [busyTmdbKey, setBusyTmdbKey] = useState<string | null>(null);
+  const [quickAddedByKey, setQuickAddedByKey] = useState<
+    Record<string, { status: LibraryStatus; inWatchlist: boolean }>
+  >({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -226,6 +229,10 @@ export function DiscoverPage() {
         status: options.status,
         inWatchlist: options.inWatchlist,
       });
+      setQuickAddedByKey((prev) => ({
+        ...prev,
+        [key]: { status: options.status, inWatchlist: options.inWatchlist },
+      }));
       notify(
         options.inWatchlist
           ? t("discover.addedToWatchlistToast", { title: item.title })
@@ -297,27 +304,41 @@ export function DiscoverPage() {
     setSearchParams(params, { replace: true });
   }, [pageSize, searchParams, setSearchParams]);
 
-  const updateParams = (next: {
-    q?: string;
-    type?: DiscoverTabFilter;
-    year?: string;
-    page?: number;
-    cursor?: string;
-  }) => {
-    const q = next.q !== undefined ? next.q : activeQuery;
-    const type = next.type !== undefined ? next.type : activeType;
-    const year = next.year !== undefined ? next.year : activeYearRaw;
-    const page = next.page !== undefined ? next.page : 1;
+  const updateParams = useCallback(
+    (next: {
+      q?: string;
+      type?: DiscoverTabFilter;
+      year?: string;
+      page?: number;
+      cursor?: string;
+    }) => {
+      const q = next.q !== undefined ? next.q : activeQuery;
+      const type = next.type !== undefined ? next.type : activeType;
+      const year = next.year !== undefined ? next.year : activeYearRaw;
+      const page = next.page !== undefined ? next.page : 1;
 
-    const params: Record<string, string> = {};
-    if (q.trim()) params.q = q.trim();
-    if (type !== "all") params.type = type;
-    if (year.trim()) params.year = year.trim();
-    if (page > 1) params.page = String(page);
-    if (page > 1 && next.cursor) params.cursor = next.cursor;
-    if (page === 1) setPageCursors({});
-    setSearchParams(params);
-  };
+      const params: Record<string, string> = {};
+      if (q.trim()) params.q = q.trim();
+      if (type !== "all") params.type = type;
+      if (year.trim()) params.year = year.trim();
+      if (page > 1) params.page = String(page);
+      if (page > 1 && next.cursor) params.cursor = next.cursor;
+      if (page === 1) setPageCursors({});
+      setSearchParams(params);
+    },
+    [activeQuery, activeType, activeYearRaw, setSearchParams],
+  );
+
+  // Live debounced search as the user types (eliminates redundant Search button click)
+  useEffect(() => {
+    const trimmed = queryInput.trim();
+    if (trimmed === activeQuery) return;
+    if (trimmed.length > 0 && trimmed.length < 2) return;
+    const handle = window.setTimeout(() => {
+      updateParams({ q: trimmed, year: yearInput, page: 1 });
+    }, 350);
+    return () => window.clearTimeout(handle);
+  }, [queryInput, activeQuery, yearInput, updateParams]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -525,69 +546,203 @@ export function DiscoverPage() {
                   : featured.localMediaItemId
                     ? `/movies/${featured.localMediaItemId}`
                     : `/movies/tmdb/${featured.tmdbId}`;
+              const featuredKey = `${featured.mediaType}-${featured.tmdbId}`;
+              const featuredBusy = busyTmdbKey === featuredKey;
+              const featuredAdded = quickAddedByKey[featuredKey];
               return (
-                <section
-                  aria-label={t("discover.featuredTrendingAria")}
-                  className="relative overflow-hidden rounded-2xl border border-ink/[0.09] bg-surface p-4 sm:p-6"
+                <ContextMenu
+                  title={featured.title}
+                  cancelLabel={t("common.cancel")}
+                  items={[
+                    {
+                      id: "open",
+                      label: t("discover.openDetails"),
+                      icon: <ExternalLink className="h-3.5 w-3.5" />,
+                      onSelect: () => navigate(featuredHref),
+                    },
+                    {
+                      id: "reminder",
+                      label: hasReminderForMedia(featured.localMediaItemId)
+                        ? t("reminders.editReminderMenu")
+                        : t("reminders.setReminderMenu"),
+                      icon: hasReminderForMedia(featured.localMediaItemId) ? (
+                        <BellRing className="h-3.5 w-3.5 text-accent" />
+                      ) : (
+                        <Bell className="h-3.5 w-3.5" />
+                      ),
+                      onSelect: () =>
+                        setReminderTarget({
+                          mediaItemId: featured.localMediaItemId ?? null,
+                          mediaType: featured.mediaType === "tv_show" ? "tv_show" : "movie",
+                          title: featured.title,
+                          ensureLocalMediaItemId: async () => {
+                            const imported =
+                              featured.mediaType === "tv_show"
+                                ? await apiClient.importTmdbTvShow(featured.tmdbId)
+                                : await apiClient.importTmdbMovie(featured.tmdbId);
+                            const id = imported.item.id;
+                            setResults((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    items: prev.items.map((entry) =>
+                                      entry.mediaType === featured.mediaType &&
+                                      entry.tmdbId === featured.tmdbId
+                                        ? { ...entry, localMediaItemId: id }
+                                        : entry,
+                                    ),
+                                  }
+                                : prev,
+                            );
+                            return id;
+                          },
+                        }),
+                    },
+                    {
+                      id: "watchlist",
+                      label: t("discover.addToWatchlist"),
+                      icon: <Bookmark className="h-3.5 w-3.5" />,
+                      disabled: featuredBusy,
+                      separatorBefore: true,
+                      onSelect: () =>
+                        void handleQuickAddDiscoverItem(featured, {
+                          status: "planned",
+                          inWatchlist: true,
+                        }),
+                    },
+                    {
+                      id: "add-planned",
+                      label: t("discover.addToLibrary"),
+                      icon: <Plus className="h-3.5 w-3.5" />,
+                      disabled: featuredBusy,
+                      onSelect: () =>
+                        void handleQuickAddDiscoverItem(featured, {
+                          status: "planned",
+                          inWatchlist: false,
+                        }),
+                    },
+                    {
+                      id: "in-progress",
+                      label: t("discover.markInProgress"),
+                      icon: <PlayCircle className="h-3.5 w-3.5" />,
+                      disabled: featuredBusy,
+                      onSelect: () =>
+                        void handleQuickAddDiscoverItem(featured, {
+                          status: "in_progress",
+                          inWatchlist: false,
+                        }),
+                    },
+                    {
+                      id: "completed",
+                      label: t("discover.markCompleted"),
+                      icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+                      disabled: featuredBusy,
+                      onSelect: () =>
+                        void handleQuickAddDiscoverItem(featured, {
+                          status: "completed",
+                          inWatchlist: false,
+                        }),
+                    },
+                    {
+                      id: "copy",
+                      label: t("discover.copyLink"),
+                      icon: <Copy className="h-3.5 w-3.5" />,
+                      separatorBefore: true,
+                      onSelect: () => {
+                        void navigator.clipboard.writeText(
+                          `${window.location.origin}${featuredHref}`,
+                        );
+                        notify(t("discover.linkCopiedToast"), "success");
+                      },
+                    },
+                  ]}
                 >
-                  <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-                    <Link
-                      to={featuredHref}
-                      className="w-28 shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-32"
-                    >
-                      <MediaPoster
-                        src={featured.posterUrl}
-                        alt={featured.title}
-                        mediaType={featured.mediaType}
-                        size="default"
-                        className="shadow-[0_12px_32px_rgba(0,0,0,0.55)] ring-1 ring-ink/[0.12]"
-                      />
-                    </Link>
-                    <div className="min-w-0 flex-1 space-y-2.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="accent">#1 {t("discover.trendingThisWeek")}</Badge>
-                        <Badge variant="neutral">
-                          {featured.mediaType === "tv_show"
-                            ? t("common.tvShow")
-                            : t("common.movie")}
-                        </Badge>
-                        {featuredYear && (
-                          <span className="text-xs text-ink-secondary tabular-nums">
-                            {featuredYear}
-                          </span>
+                  <section
+                    aria-label={t("discover.featuredTrendingAria")}
+                    className="relative overflow-hidden rounded-2xl border border-ink/[0.09] bg-surface p-4 sm:p-6"
+                  >
+                    <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+                      <Link
+                        to={featuredHref}
+                        className="w-28 shrink-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-32"
+                      >
+                        <MediaPoster
+                          src={featured.posterUrl}
+                          alt={featured.title}
+                          mediaType={featured.mediaType}
+                          size="default"
+                          className="shadow-[0_12px_32px_rgba(0,0,0,0.55)] ring-1 ring-ink/[0.12]"
+                        />
+                      </Link>
+                      <div className="min-w-0 flex-1 space-y-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="accent">#1 {t("discover.trendingThisWeek")}</Badge>
+                          <Badge variant="neutral">
+                            {featured.mediaType === "tv_show"
+                              ? t("common.tvShow")
+                              : t("common.movie")}
+                          </Badge>
+                          {featuredYear && (
+                            <span className="text-xs text-ink-secondary tabular-nums">
+                              {featuredYear}
+                            </span>
+                          )}
+                          {featured.voteAverage && featured.voteAverage > 0 && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink tabular-nums">
+                              <Star className="h-3.5 w-3.5 fill-state-amber text-state-amber" />
+                              {formatNumber(featured.voteAverage, {
+                                minimumFractionDigits: 1,
+                                maximumFractionDigits: 1,
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+                          <Link to={featuredHref} className="hover:text-accent-hover">
+                            {featured.title}
+                          </Link>
+                        </h2>
+                        {featured.overview && (
+                          <p className="line-clamp-2 max-w-2xl text-sm leading-relaxed text-ink-secondary">
+                            {featured.overview}
+                          </p>
                         )}
-                        {featured.voteAverage && featured.voteAverage > 0 && (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink tabular-nums">
-                            <Star className="h-3.5 w-3.5 fill-state-amber text-state-amber" />
-                            {formatNumber(featured.voteAverage, {
-                              minimumFractionDigits: 1,
-                              maximumFractionDigits: 1,
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
-                        <Link to={featuredHref} className="hover:text-accent-hover">
-                          {featured.title}
-                        </Link>
-                      </h2>
-                      {featured.overview && (
-                        <p className="line-clamp-2 max-w-2xl text-sm leading-relaxed text-ink-secondary">
-                          {featured.overview}
-                        </p>
-                      )}
-                      <div className="pt-1">
-                        <Link
-                          to={featuredHref}
-                          className={buttonVariants({ variant: "primary", size: "sm" })}
-                        >
-                          <span>{t("discover.openDetails")}</span>
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <Link
+                            to={featuredHref}
+                            className={buttonVariants({ variant: "primary", size: "sm" })}
+                          >
+                            <span>{t("discover.openDetails")}</span>
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                          <Button
+                            type="button"
+                            variant={featuredAdded?.inWatchlist ? "subtle" : "secondary"}
+                            size="sm"
+                            disabled={featuredBusy}
+                            onClick={() =>
+                              void handleQuickAddDiscoverItem(featured, {
+                                status: "planned",
+                                inWatchlist: true,
+                              })
+                            }
+                          >
+                            <Bookmark
+                              className={
+                                featuredAdded?.inWatchlist
+                                  ? "h-3.5 w-3.5 fill-current text-accent"
+                                  : "h-3.5 w-3.5"
+                              }
+                            />
+                            {featuredAdded?.inWatchlist
+                              ? t("common.watchlist")
+                              : t("discover.addToWatchlist")}
+                          </Button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </section>
+                  </section>
+                </ContextMenu>
               );
             })()}
 
@@ -726,6 +881,8 @@ export function DiscoverPage() {
                     mediaType={item.mediaType}
                     rating={item.voteAverage}
                     ratingSource="catalog"
+                    status={quickAddedByKey[itemKey]?.status ?? null}
+                    inWatchlist={quickAddedByKey[itemKey]?.inWatchlist ?? false}
                     isLocal={Boolean(item.localMediaItemId)}
                     className={isBusy ? "opacity-60" : undefined}
                   />

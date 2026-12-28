@@ -489,11 +489,7 @@ export function registerPluginsRoutes(app: OpenAPIHono<AppEnv>, deps: PluginsRou
       .where(eq(installedPlugins.id, pluginId))
       .limit(1);
 
-    if (
-      !plugin ||
-      plugin.status !== "active" ||
-      !plugin.approvedPermissions.includes("ui.script")
-    ) {
+    if (plugin?.status !== "active" || !plugin.approvedPermissions.includes("ui.script")) {
       return c.json(
         {
           error: {
@@ -620,11 +616,7 @@ export function registerPluginsRoutes(app: OpenAPIHono<AppEnv>, deps: PluginsRou
       .where(eq(installedPlugins.id, pluginId))
       .limit(1);
 
-    if (
-      !plugin ||
-      plugin.status !== "active" ||
-      !plugin.approvedPermissions.includes("ui.register")
-    ) {
+    if (plugin?.status !== "active" || !plugin.approvedPermissions.includes("ui.register")) {
       return c.json(
         {
           error: {
@@ -988,7 +980,7 @@ export function registerPluginsRoutes(app: OpenAPIHono<AppEnv>, deps: PluginsRou
       .where(eq(installedPlugins.id, pluginId))
       .limit(1);
 
-    if (!plugin || plugin.status !== "active") {
+    if (plugin?.status !== "active") {
       return c.json(
         {
           error: {
@@ -2004,7 +1996,7 @@ export function registerPluginsRoutes(app: OpenAPIHono<AppEnv>, deps: PluginsRou
     }
 
     const source = readPluginSourceMeta(plugin.configJson);
-    if (!source || source.type !== "github" || !source.repositoryUrl) {
+    if (source?.type !== "github" || !source.repositoryUrl) {
       return c.json(
         {
           error: {
@@ -2301,7 +2293,7 @@ export function registerPluginsRoutes(app: OpenAPIHono<AppEnv>, deps: PluginsRou
       config?: Record<string, unknown>;
     } | null;
 
-    if (!body || !body.config || typeof body.config !== "object" || Array.isArray(body.config)) {
+    if (!body?.config || typeof body.config !== "object" || Array.isArray(body.config)) {
       return c.json(
         {
           error: {

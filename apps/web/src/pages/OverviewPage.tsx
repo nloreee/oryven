@@ -4,6 +4,7 @@ import {
   type DiscoverItem,
   isDateInFuture,
   type LibraryEntry,
+  type LibraryStatus,
   type NextUpItem,
   type PlaybackProgressEntry,
   type StatisticsOverviewResponse,
@@ -24,6 +25,7 @@ import {
 } from "@oryven/ui";
 import {
   ArrowRight,
+  Ban,
   Bell,
   BellRing,
   Bookmark,
@@ -32,15 +34,19 @@ import {
   Clock,
   Compass,
   Copy,
+  Download,
   ExternalLink,
   Film,
   Library,
   MonitorPlay,
+  PauseCircle,
   PlayCircle,
   Plus,
   Repeat,
   Search,
+  Smartphone,
   Sparkles,
+  X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -53,8 +59,10 @@ import {
   CreateReminderModal,
   type ReminderEpisodeOption,
 } from "../components/notifications/CreateReminderModal.tsx";
+import { InstallPwaDialog } from "../components/pwa/InstallPwaGuide.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useActiveReminders } from "../hooks/useActiveReminders.ts";
+import { usePwaInstall } from "../hooks/usePwaInstall.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import {
@@ -64,10 +72,27 @@ import {
   formatEpisodeCode,
   formatReleaseYear,
   formatRuntime,
+  LIBRARY_STATUS_I18N_KEY,
   mediaDetailPath,
   normalizeDisplayMediaType,
 } from "../lib/media.ts";
+import {
+  applyStoreOverlayToEntries,
+  hydrateLibraryEntries,
+  patchLibraryEntryOptimistic,
+  useMediaStoreVersion,
+} from "../lib/mediaStore.ts";
+import { isMobilePwaPlatform } from "../lib/pwaInstall.ts";
 import { type RealtimeBatch, useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
+
+function getTrendingGridColumns(width: number): number {
+  if (width >= 1536) return 7;
+  if (width >= 1280) return 6;
+  if (width >= 1024) return 5;
+  if (width >= 768) return 4;
+  if (width >= 640) return 3;
+  return 2;
+}
 
 function getGreetingKey():
   | "home.greetingMorning"
@@ -115,6 +140,19 @@ export function OverviewPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { hasReminderForMedia, hasEpisodeReminder } = useActiveReminders();
+  const mediaStoreVersion = useMediaStoreVersion();
+  const {
+    isInstalled: isPwaInstalled,
+    platform: pwaPlatform,
+    canNativeInstall,
+    triggerNativeInstall,
+    bannerDismissed,
+    dismissBanner,
+  } = usePwaInstall();
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [trendingColumns, setTrendingColumns] = useState(() =>
+    getTrendingGridColumns(window.innerWidth),
+  );
   const [reminderTarget, setReminderTarget] = useState<{
     mediaItemId: string | null;
     mediaType: "movie" | "tv_show";
@@ -179,6 +217,7 @@ export function OverviewPage() {
           apiClient.listPlaybackProgress().catch(() => ({ items: [] })),
         ]);
 
+        hydrateLibraryEntries([...inProgressRes.items, ...watchlistRes.items]);
         setInProgressItems(inProgressRes.items);
         setNextUpItems(nextUpRes.items);
         setUpcomingNextUp(nextUpRes.upcoming ?? []);
@@ -210,12 +249,18 @@ export function OverviewPage() {
     setTrendingLoading(true);
     try {
       const res = await apiClient.getTrendingDiscover({ type: "all", page: 1 });
-      setTrendingItems(res.items.slice(0, 10));
+      setTrendingItems(res.items);
     } catch {
       setTrendingItems([]);
     } finally {
       setTrendingLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const updateColumns = () => setTrendingColumns(getTrendingGridColumns(window.innerWidth));
+    window.addEventListener("resize", updateColumns);
+    return () => window.removeEventListener("resize", updateColumns);
   }, []);
 
   useEffect(() => {
@@ -285,6 +330,7 @@ export function OverviewPage() {
               }),
             ])
               .then(([allLib, inProgressRes, completedRes, watchlistRes]) => {
+                hydrateLibraryEntries([...inProgressRes.items, ...watchlistRes.items]);
                 setInProgressItems(inProgressRes.items);
                 setWatchlistItems(watchlistRes.items.filter((item) => item.status !== "dropped"));
                 setCounts({
@@ -348,7 +394,11 @@ export function OverviewPage() {
   };
 
   const handleQuickLogNextEpisode = async (item: NextUpItem) => {
+    const prevNextUp = nextUpItems;
+    const prevCounts = counts;
     setLoggingNextUpId(item.nextEpisode.id);
+    // Optimistically remove the logged episode card so the user sees instant feedback without a full-page reload
+    setNextUpItems((prev) => prev.filter((entry) => entry.mediaItemId !== item.mediaItemId));
     try {
       await apiClient.logActivity({
         mediaItemId: item.mediaItemId,
@@ -362,8 +412,33 @@ export function OverviewPage() {
         }),
         "success",
       );
-      await loadHome();
+      // Silent targeted refresh so the next episode advances smoothly without replacing the dashboard with skeletons
+      void Promise.all([
+        apiClient
+          .getNextUp()
+          .then((res) => {
+            setNextUpItems(res.items);
+            setUpcomingNextUp(res.upcoming ?? []);
+          })
+          .catch(() => {}),
+        apiClient
+          .listActivities({ page: 1, pageSize: 12 })
+          .then((res) => {
+            setAllActivities(res.items);
+            setRecentWatches(res.items.slice(0, 6));
+          })
+          .catch(() => {}),
+        apiClient
+          .listLibrary({ page: 1, pageSize: 24, status: "in_progress", sort: "updated_desc" })
+          .then((res) => {
+            setInProgressItems(res.items);
+            setCounts((prev) => ({ ...prev, inProgress: res.pagination.totalItems }));
+          })
+          .catch(() => {}),
+      ]);
     } catch (err) {
+      setNextUpItems(prevNextUp);
+      setCounts(prevCounts);
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;
@@ -372,6 +447,76 @@ export function OverviewPage() {
     } finally {
       setLoggingNextUpId(null);
     }
+  };
+
+  const handleOptimisticCardPatch = (
+    entry: LibraryEntry,
+    patch: { status?: LibraryStatus; inWatchlist?: boolean },
+    toastMessage: string,
+  ) => {
+    const prevInProgress = inProgressItems;
+    const prevWatchlist = watchlistItems;
+    const prevCounts = counts;
+    const rollbackStore = patchLibraryEntryOptimistic(entry, patch);
+
+    const applyPatch = (item: LibraryEntry): LibraryEntry =>
+      item.id === entry.id
+        ? {
+            ...item,
+            ...(patch.status !== undefined ? { status: patch.status } : {}),
+            ...(patch.inWatchlist !== undefined ? { inWatchlist: patch.inWatchlist } : {}),
+          }
+        : item;
+
+    setInProgressItems((prev) =>
+      prev.map(applyPatch).filter((item) => item.status === "in_progress"),
+    );
+    setWatchlistItems((prev) =>
+      prev.map(applyPatch).filter((item) => item.inWatchlist && item.status !== "dropped"),
+    );
+    setCounts((prev) => ({
+      ...prev,
+      inProgress:
+        patch.status !== undefined && patch.status !== entry.status
+          ? Math.max(
+              0,
+              prev.inProgress +
+                (patch.status === "in_progress" ? 1 : 0) -
+                (entry.status === "in_progress" ? 1 : 0),
+            )
+          : prev.inProgress,
+      completed:
+        patch.status !== undefined && patch.status !== entry.status
+          ? Math.max(
+              0,
+              prev.completed +
+                (patch.status === "completed" ? 1 : 0) -
+                (entry.status === "completed" ? 1 : 0),
+            )
+          : prev.completed,
+      watchlist:
+        patch.inWatchlist !== undefined && patch.inWatchlist !== entry.inWatchlist
+          ? Math.max(0, prev.watchlist + (patch.inWatchlist ? 1 : -1))
+          : prev.watchlist,
+    }));
+
+    void apiClient
+      .updateLibraryEntry(entry.id, patch)
+      .then(() => {
+        notify(toastMessage, "success");
+        void loadHome(true);
+      })
+      .catch((err) => {
+        rollbackStore();
+        setInProgressItems(prevInProgress);
+        setWatchlistItems(prevWatchlist);
+        setCounts(prevCounts);
+        if (err instanceof OryvenApiError && err.status === 401) {
+          markSessionExpired();
+          return;
+        }
+        notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
+      });
   };
 
   const displayName = user?.displayName ?? user?.username ?? "there";
@@ -387,6 +532,7 @@ export function OverviewPage() {
       mediaType: "movie" | "tv_show";
       ensureLocalMediaItemId?: () => Promise<string>;
     },
+    nextUpItem?: NextUpItem | null,
   ): ContextMenuAction[] => {
     const actions: ContextMenuAction[] = [
       {
@@ -396,6 +542,19 @@ export function OverviewPage() {
         onSelect: () => navigate(href),
       },
     ];
+    if (nextUpItem) {
+      const epCode = formatEpisodeCode(
+        nextUpItem.nextEpisode.seasonNumber,
+        nextUpItem.nextEpisode.episodeNumber,
+      );
+      actions.push({
+        id: "watch-next",
+        label: `${t("common.markWatched")} (${epCode})`,
+        icon: <Check className="h-3.5 w-3.5" />,
+        disabled: loggingNextUpId === nextUpItem.nextEpisode.id,
+        onSelect: () => void handleQuickLogNextEpisode(nextUpItem),
+      });
+    }
     const resolvedReminderMedia =
       reminderMedia ??
       (entry
@@ -429,28 +588,88 @@ export function OverviewPage() {
     if (entry) {
       actions.push(
         {
-          id: "toggle-watchlist",
-          label: entry.inWatchlist ? t("library.removeFromWatchlist") : t("detail.addToWatchlist"),
-          icon: <Bookmark className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            void apiClient
-              .updateLibraryEntry(entry.id, { inWatchlist: !entry.inWatchlist })
-              .then(() => loadHome(true))
-              .then(() => notify(t("home.titleUpdatedToast", { title }), "success"))
-              .catch(() => {});
-          },
+          id: "in-progress",
+          label: t("discover.markInProgress"),
+          icon: <PlayCircle className="h-3.5 w-3.5" />,
+          disabled: entry.status === "in_progress",
+          separatorBefore: true,
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "in_progress" },
+              t("library.statusUpdatedToast", {
+                title,
+                status: t(LIBRARY_STATUS_I18N_KEY.in_progress),
+              }),
+            ),
         },
         {
           id: "mark-completed",
-          label: t("common.completed"),
+          label: t("discover.markCompleted"),
           icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            void apiClient
-              .updateLibraryEntry(entry.id, { status: "completed", inWatchlist: false })
-              .then(() => loadHome(true))
-              .then(() => notify(t("home.titleMarkedCompletedToast", { title }), "success"))
-              .catch(() => {});
-          },
+          disabled: entry.status === "completed",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "completed", inWatchlist: false },
+              t("home.titleMarkedCompletedToast", { title }),
+            ),
+        },
+        {
+          id: "paused",
+          label: t("library.markOnHold"),
+          icon: <PauseCircle className="h-3.5 w-3.5" />,
+          disabled: entry.status === "paused",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "paused" },
+              t("library.statusUpdatedToast", {
+                title,
+                status: t(LIBRARY_STATUS_I18N_KEY.paused),
+              }),
+            ),
+        },
+        {
+          id: "planned",
+          label: t("library.markPlanned"),
+          icon: <Clock className="h-3.5 w-3.5" />,
+          disabled: entry.status === "planned",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "planned" },
+              t("library.statusUpdatedToast", {
+                title,
+                status: t(LIBRARY_STATUS_I18N_KEY.planned),
+              }),
+            ),
+        },
+        {
+          id: "dropped",
+          label: t("library.markDropped"),
+          icon: <Ban className="h-3.5 w-3.5" />,
+          disabled: entry.status === "dropped",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "dropped", inWatchlist: false },
+              t("library.markedDroppedToast"),
+            ),
+        },
+        {
+          id: "toggle-watchlist",
+          label: entry.inWatchlist ? t("library.removeFromWatchlist") : t("detail.addToWatchlist"),
+          icon: <Bookmark className="h-3.5 w-3.5" />,
+          separatorBefore: true,
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { inWatchlist: !entry.inWatchlist },
+              entry.inWatchlist
+                ? t("library.removedFromWatchlistToast")
+                : t("library.addedToWatchlistToast"),
+            ),
         },
       );
     }
@@ -458,6 +677,7 @@ export function OverviewPage() {
       id: "copy-link",
       label: t("common.copyLink"),
       icon: <Copy className="h-3.5 w-3.5" />,
+      separatorBefore: true,
       onSelect: () => {
         const fullUrl = `${window.location.origin}${href}`;
         void navigator.clipboard?.writeText(fullUrl);
@@ -467,6 +687,11 @@ export function OverviewPage() {
     return actions;
   };
 
+  void mediaStoreVersion;
+  const reconciledInProgress = applyStoreOverlayToEntries(inProgressItems);
+  const reconciledWatchlist = applyStoreOverlayToEntries(watchlistItems).filter(
+    (item) => item.inWatchlist && item.status !== "dropped",
+  );
   const nextUpByMediaId = new Map(nextUpItems.map((item) => [item.mediaItemId, item]));
   const movieProgressByMediaId = new Map<string, PlaybackProgressEntry>();
   for (const p of playbackProgressItems) {
@@ -475,10 +700,10 @@ export function OverviewPage() {
     }
   }
   const MAX_CONTINUE_WATCHING = 8;
-  const inProgressMediaIds = new Set(inProgressItems.map((entry) => entry.mediaItemId));
-  const continuableInProgress = inProgressItems
+  const inProgressMediaIds = new Set(reconciledInProgress.map((entry) => entry.mediaItemId));
+  const continuableInProgress = reconciledInProgress
     .filter((entry) => {
-      if (entry.status === "dropped") return false;
+      if (entry.status !== "in_progress") return false;
       if (isDateInFuture(entry.mediaItem?.releaseDate)) return false;
       if (entry.mediaItem?.mediaType === "tv_show") {
         return nextUpByMediaId.has(entry.mediaItemId);
@@ -617,6 +842,63 @@ export function OverviewPage() {
           })}
         </section>
       </header>
+
+      {/* Subtle Mobile Browser PWA Install Banner (never shown on desktop or inside installed PWA) */}
+      {!isPwaInstalled && !bannerDismissed && isMobilePwaPlatform(pwaPlatform) && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-accent/30 bg-accent/10 px-3.5 py-2.5 lg:hidden">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent/20 text-accent-hover">
+              <Smartphone className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-ink">
+                {t("pwaInstall.bannerTitle")}
+              </div>
+              <p className="truncate text-[11px] text-ink-secondary">
+                {t("pwaInstall.bannerSubtitle")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {canNativeInstall ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  void triggerNativeInstall().then((outcome) => {
+                    if (outcome === "accepted") {
+                      notify(t("pwaInstall.installedToast"), "success");
+                    } else if (outcome === "unavailable") {
+                      setInstallGuideOpen(true);
+                    }
+                  });
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t("pwaInstall.bannerActionInstall")}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setInstallGuideOpen(true)}
+              >
+                {t("pwaInstall.bannerActionGuide")}
+              </Button>
+            )}
+            <button
+              type="button"
+              aria-label={t("pwaInstall.dismissBannerAria")}
+              onClick={dismissBanner}
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-ink/[0.08] hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Error banner with retry */}
       {homeError && (
@@ -799,6 +1081,7 @@ export function OverviewPage() {
                               <Button
                                 variant="primary"
                                 size="sm"
+                                className="w-full sm:w-auto"
                                 disabled={loggingNextUpId === item.nextEpisode.id}
                                 onClick={() => void handleQuickLogNextEpisode(item)}
                               >
@@ -917,7 +1200,13 @@ export function OverviewPage() {
                         <ContextMenu
                           key={entry.id}
                           title={cardTitle}
-                          items={buildCardContextActions(cardHref, cardTitle, entry)}
+                          items={buildCardContextActions(
+                            cardHref,
+                            cardTitle,
+                            entry,
+                            undefined,
+                            nextUpMatch ?? null,
+                          )}
                         >
                           <MediaCard
                             to={cardHref}
@@ -1018,7 +1307,7 @@ export function OverviewPage() {
                     <PosterSkeleton key={key} />
                   ))}
                 </div>
-              ) : watchlistItems.length === 0 ? (
+              ) : reconciledWatchlist.length === 0 ? (
                 <EmptyState
                   compact
                   icon={<Bookmark className="h-5 w-5" />}
@@ -1035,7 +1324,7 @@ export function OverviewPage() {
                 />
               ) : (
                 <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
-                  {watchlistItems.map((entry) => {
+                  {reconciledWatchlist.map((entry) => {
                     const media = entry.mediaItem;
                     const year = formatReleaseYear(media?.releaseDate);
                     const runtime = formatRuntime(media?.runtimeMinutes);
@@ -1104,54 +1393,68 @@ export function OverviewPage() {
                 <div className="space-y-2.5">
                   {recentWatches.map((entry) => {
                     const { source, cleanNotes } = extractActivitySource(entry);
+                    const watchHref = mediaDetailPath(
+                      entry.mediaItemId,
+                      entry.mediaItem?.mediaType,
+                    );
+                    const watchTitle = entry.mediaItem?.title ?? t("home.untitled");
                     return (
-                      <Link
+                      <ContextMenu
                         key={entry.id}
-                        to={mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType)}
-                        className="group flex items-center gap-3 rounded-xl border border-ink/[0.07] bg-surface p-2.5 transition-[border-color,background-color] duration-150 hover:border-accent/35 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        title={watchTitle}
+                        cancelLabel={t("common.cancel")}
+                        items={buildCardContextActions(watchHref, watchTitle, null, {
+                          mediaItemId: entry.mediaItemId,
+                          mediaType: entry.mediaItem?.mediaType === "tv_show" ? "tv_show" : "movie",
+                        })}
                       >
-                        <div className="w-10 shrink-0">
-                          <MediaPoster
-                            src={entry.mediaItem?.posterUrl}
-                            alt={entry.mediaItem?.title ?? t("home.untitled")}
-                            mediaType={normalizeDisplayMediaType(entry.mediaItem?.mediaType)}
-                            size="compact"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h3 className="truncate text-sm font-medium text-ink group-hover:text-accent-hover">
-                              {entry.mediaItem?.title ?? t("home.untitled")}
-                            </h3>
-                            {entry.episode && (
-                              <Badge variant="info">
-                                {formatEpisodeCode(
-                                  entry.episode.seasonNumber,
-                                  entry.episode.episodeNumber,
-                                )}
-                              </Badge>
-                            )}
-                            {source && (
-                              <Badge variant="neutral">
-                                <MonitorPlay className="h-2.5 w-2.5" />
-                                {source}
-                              </Badge>
-                            )}
-                            {entry.isRewatch && (
-                              <Badge variant="accent">
-                                <Repeat className="h-2.5 w-2.5" />
-                                {t("history.rewatch")}
-                              </Badge>
+                        <Link
+                          to={watchHref}
+                          className="group flex items-center gap-3 rounded-xl border border-ink/[0.07] bg-surface p-2.5 transition-[border-color,background-color] duration-150 hover:border-accent/35 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <div className="w-10 shrink-0">
+                            <MediaPoster
+                              src={entry.mediaItem?.posterUrl}
+                              alt={watchTitle}
+                              mediaType={normalizeDisplayMediaType(entry.mediaItem?.mediaType)}
+                              size="compact"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="truncate text-sm font-medium text-ink group-hover:text-accent-hover">
+                                {watchTitle}
+                              </h3>
+                              {entry.episode && (
+                                <Badge variant="info">
+                                  {formatEpisodeCode(
+                                    entry.episode.seasonNumber,
+                                    entry.episode.episodeNumber,
+                                  )}
+                                </Badge>
+                              )}
+                              {source && (
+                                <Badge variant="neutral">
+                                  <MonitorPlay className="h-2.5 w-2.5" />
+                                  {source}
+                                </Badge>
+                              )}
+                              {entry.isRewatch && (
+                                <Badge variant="accent">
+                                  <Repeat className="h-2.5 w-2.5" />
+                                  {t("history.rewatch")}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-ink-secondary tabular-nums">
+                              {formatDisplayDateTime(entry.watchedAt, entry.watchedTimeKnown)}
+                            </p>
+                            {cleanNotes && (
+                              <p className="truncate text-xs text-ink-muted">{cleanNotes}</p>
                             )}
                           </div>
-                          <p className="text-[11px] text-ink-secondary tabular-nums">
-                            {formatDisplayDateTime(entry.watchedAt, entry.watchedTimeKnown)}
-                          </p>
-                          {cleanNotes && (
-                            <p className="truncate text-xs text-ink-muted">{cleanNotes}</p>
-                          )}
-                        </div>
-                      </Link>
+                        </Link>
+                      </ContextMenu>
                     );
                   })}
                 </div>
@@ -1193,14 +1496,14 @@ export function OverviewPage() {
         />
 
         {trendingLoading ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {["tr1", "tr2", "tr3", "tr4", "tr5"].map((key) => (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+            {Array.from({ length: trendingColumns }, (_, i) => `tr-${i}`).map((key) => (
               <PosterSkeleton key={key} />
             ))}
           </div>
         ) : trendingItems.length > 0 ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {trendingItems.map((item, idx) => {
+          <div className="stagger-grid grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+            {trendingItems.slice(0, Math.max(6, trendingColumns * 2)).map((item, idx) => {
               const year = formatReleaseYear(item.releaseDate);
               const href =
                 item.mediaType === "tv_show"
@@ -1286,6 +1589,7 @@ export function OverviewPage() {
           ensureLocalMediaItemId={reminderTarget.ensureLocalMediaItemId}
         />
       )}
+      <InstallPwaDialog open={installGuideOpen} onClose={() => setInstallGuideOpen(false)} />
     </div>
   );
 }

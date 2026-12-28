@@ -127,6 +127,36 @@ function renderInlineMarkdown(text: string): ReactNode[] {
   return nodes;
 }
 
+const CALLOUT_STYLES = {
+  IMPORTANT: {
+    container: "border-accent/35 bg-accent/[0.07]",
+    badge: "text-accent-hover",
+    label: "Important",
+  },
+  WARNING: {
+    container: "border-state-amber/40 bg-state-amber/[0.08]",
+    badge: "text-state-amber",
+    label: "Warning",
+  },
+  CAUTION: {
+    container: "border-state-crimson/40 bg-state-crimson/[0.08]",
+    badge: "text-state-crimson-soft",
+    label: "Caution",
+  },
+  TIP: {
+    container: "border-state-emerald/35 bg-state-emerald/[0.07]",
+    badge: "text-state-emerald",
+    label: "Tip",
+  },
+  NOTE: {
+    container: "border-ink/20 bg-surface-elevated/60",
+    badge: "text-ink",
+    label: "Note",
+  },
+} as const;
+
+type CalloutKind = keyof typeof CALLOUT_STYLES;
+
 function SafeReleaseNotes({ markdown }: { markdown: string }) {
   const lines = markdown.split(/\r?\n/);
   const blocks: ReactNode[] = [];
@@ -162,6 +192,55 @@ function SafeReleaseNotes({ markdown }: { markdown: string }) {
     }
 
     if (!trimmed) continue;
+
+    // Group consecutive blockquote lines (`> ...`) and render GitHub callout alerts (`> [!IMPORTANT]`, etc.)
+    if (trimmed === ">" || trimmed.startsWith("> ")) {
+      const quoteLines: string[] = [];
+      let j = i;
+      while (j < lines.length) {
+        const qTrimmed = (lines[j] ?? "").trim();
+        if (qTrimmed === ">") {
+          quoteLines.push("");
+          j += 1;
+        } else if (qTrimmed.startsWith("> ")) {
+          quoteLines.push(qTrimmed.slice(2));
+          j += 1;
+        } else {
+          break;
+        }
+      }
+      i = j - 1;
+
+      const firstLine = (quoteLines[0] ?? "").trim();
+      const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i.exec(firstLine);
+      const alertKindRaw = alertMatch?.[1];
+      if (alertKindRaw) {
+        const kind = alertKindRaw.toUpperCase() as CalloutKind;
+        const style = CALLOUT_STYLES[kind];
+        const innerMarkdown = quoteLines.slice(1).join("\n");
+        blocks.push(
+          <div
+            key={key}
+            className={`my-2 space-y-1.5 rounded-xl border px-3.5 py-2.5 text-xs ${style.container}`}
+          >
+            <p className={`text-[11px] font-semibold uppercase tracking-wider ${style.badge}`}>
+              {style.label}
+            </p>
+            <SafeReleaseNotes markdown={innerMarkdown} />
+          </div>,
+        );
+      } else {
+        blocks.push(
+          <blockquote
+            key={key}
+            className="my-2 space-y-1.5 border-l-2 border-ink/25 pl-3 text-ink-secondary"
+          >
+            <SafeReleaseNotes markdown={quoteLines.join("\n")} />
+          </blockquote>,
+        );
+      }
+      continue;
+    }
 
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push(<hr key={key} className="my-2 border-ink/[0.08]" />);
@@ -271,7 +350,16 @@ export function AdminUpdatesSection() {
         method: "POST",
         credentials: "include",
       });
-      if (!res.ok) throw new Error(t("admin.updatesCheckFailed"));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; messageCode?: string };
+        };
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.updatesCheckFailed"));
+        throw new Error(msg);
+      }
       const data = (await res.json()) as {
         updateAvailable: boolean;
         latestVersion: string | null;
@@ -306,7 +394,16 @@ export function AdminUpdatesSection() {
           autoUpdateWindowEnd: Number(windowEnd),
         }),
       });
-      if (!res.ok) throw new Error(t("admin.updatesSaveFailed"));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; messageCode?: string };
+        };
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.updatesSaveFailed"));
+        throw new Error(msg);
+      }
       notify(t("admin.updatesSavedToast"), "success");
       await loadStatus();
     } catch (err) {
@@ -328,10 +425,14 @@ export function AdminUpdatesSection() {
       });
       const body = (await res.json().catch(() => ({}))) as {
         message?: string;
-        error?: { message?: string };
+        error?: { message?: string; messageCode?: string };
       };
       if (!res.ok) {
-        throw new Error(body.error?.message ?? t("admin.updatesTriggerFailed"));
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.updatesTriggerFailed"));
+        throw new Error(msg);
       }
       notify(body.message ?? t("admin.updatesTriggeredToast"), "success");
       await loadStatus();

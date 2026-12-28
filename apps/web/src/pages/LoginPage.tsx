@@ -95,8 +95,17 @@ function getAuthStatusBanner(status: string | null): AuthStatusBanner | null {
 }
 
 export function LoginPage() {
-  const { loading, bootstrapStatus, authProviders, user, authError, sessionExpired, refreshAuth } =
-    useAuth();
+  const {
+    loading,
+    bootstrapStatus,
+    authProviders,
+    demoMode,
+    user,
+    authError,
+    sessionExpired,
+    refreshAuth,
+    loginDemo,
+  } = useAuth();
   const { t, locale, formatApiError } = useI18n();
   const [searchParams] = useSearchParams();
   const location = useLocation();
@@ -157,6 +166,88 @@ export function LoginPage() {
       return <Navigate to="/onboarding" replace />;
     }
     return <Navigate to={fromPath} replace />;
+  }
+
+  const handleDemoEnter = async (persona: "alex" | "maya") => {
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      await loginDemo(persona);
+      navigate(fromPath, { replace: true });
+    } catch (err) {
+      setFormError(formatApiError(err, t("auth.verifyAuthFailed")));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!loading && demoMode) {
+    return (
+      <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-4 py-10">
+        <div className="w-full max-w-md space-y-6">
+          <div className="flex flex-col items-center gap-2 text-center">
+            <img src="/favicon.svg" alt="" className="h-10 w-10" />
+            <h1 className="font-display text-2xl font-bold tracking-tight text-ink">
+              {t("app.name")}
+            </h1>
+            <p className="text-xs font-medium text-accent-hover">{t("demo.badge")}</p>
+          </div>
+
+          <Card elevated className="oryven-glass-panel rounded-2xl">
+            <CardHeader className="space-y-1.5">
+              <CardTitle className="text-xl">{t("demo.loginTitle")}</CardTitle>
+              <CardDescription>{t("demo.loginSubtitle")}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {formError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-xl border border-state-crimson/35 bg-state-crimson/10 p-3.5 text-xs text-state-crimson-pale"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-state-crimson-soft" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                <Button
+                  type="button"
+                  className="w-full"
+                  disabled={submitting}
+                  onClick={() => void handleDemoEnter("alex")}
+                >
+                  <LogIn className="h-4 w-4" />
+                  {submitting ? t("demo.entering") : t("demo.enterDemoCta")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full"
+                  disabled={submitting}
+                  onClick={() => void handleDemoEnter("maya")}
+                >
+                  <User className="h-4 w-4" />
+                  {t("demo.enterAsMaya")}
+                </Button>
+              </div>
+
+              <p className="text-center text-xs text-ink-muted">{t("demo.loginNote")}</p>
+
+              <div className="border-t border-ink/[0.08] pt-3 text-center">
+                <a
+                  href="https://github.com/nloreee/oryven#quick-start"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-medium text-accent-hover hover:underline"
+                >
+                  {t("demo.selfHostCta")} →
+                </a>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </main>
+    );
   }
 
   const callbackError = searchParams.get("error");

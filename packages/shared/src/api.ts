@@ -79,6 +79,8 @@ export const systemInfoResponseSchema = z.object({
   apiVersion: z.literal(API_VERSION),
   milestone: z.string(),
   publicRegistrationEnabled: z.boolean(),
+  demoMode: z.boolean().optional().default(false),
+  demoResetIntervalMinutes: z.number().int().nonnegative().optional(),
   legalControllerName: z.string().nullable().optional().default(null),
   legalContactEmail: z.string().email().nullable().optional().default(null),
   pluginSdkVersion: z.string(),

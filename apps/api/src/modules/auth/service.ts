@@ -639,7 +639,7 @@ export class AuthService {
           .limit(1);
 
         const match = keyRows[0];
-        if (!match || !match.user.isActive) {
+        if (!match?.user.isActive) {
           return null;
         }
 
@@ -701,7 +701,7 @@ export class AuthService {
         .limit(1);
 
       const match = rows[0];
-      if (!match || !match.user.isActive) {
+      if (!match?.user.isActive) {
         return null;
       }
 
@@ -922,7 +922,7 @@ export class AuthService {
       "scrypt$00000000000000000000000000000000$000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
     const passwordOk = await verifyPassword(input.password, matched?.passwordHash ?? DUMMY_HASH);
 
-    if (!matched || !matched.passwordHash || !passwordOk) {
+    if (!matched?.passwordHash || !passwordOk) {
       throw new HTTPException(401, {
         message: "Invalid username/email or password",
         cause: { messageCode: "AUTH_INVALID_CREDENTIALS" },

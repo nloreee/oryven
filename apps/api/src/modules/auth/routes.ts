@@ -114,6 +114,8 @@ export interface AuthRoutesDeps {
   appUrl: string;
   db?: OryvenDatabase;
   logger?: Logger;
+  demoMode?: boolean;
+  demoResetIntervalMinutes?: number;
 }
 
 export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDeps): void {
@@ -202,8 +204,7 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDep
 
   app.openapi(bootstrapLocalRoute, async (c) => {
     const body = c.req.valid("json");
-    const ipAddress =
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? c.req.header("x-real-ip") ?? null;
+    const ipAddress = extractRequestIp(c);
     const result = await deps.authService.bootstrapLocalAdmin({
       ...body,
       acceptLanguage: c.req.header("accept-language") ?? null,
@@ -274,6 +275,14 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDep
         publicRegistrationEnabled: registrationMode === "open",
         registrationMode,
         defaultLocale,
+        ...(deps.demoMode
+          ? {
+              demoMode: true,
+              ...(typeof deps.demoResetIntervalMinutes === "number"
+                ? { demoResetIntervalMinutes: deps.demoResetIntervalMinutes }
+                : {}),
+            }
+          : {}),
         seasonalDecorationsEnabled: instanceRow?.seasonalDecorationsEnabled ?? true,
         loginPath: "/api/v1/auth/login",
       },
@@ -310,8 +319,7 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDep
 
   app.openapi(localLoginRoute, async (c) => {
     const body = c.req.valid("json");
-    const ipAddress =
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? c.req.header("x-real-ip") ?? null;
+    const ipAddress = extractRequestIp(c);
     const result = await deps.authService.loginLocal({
       ...body,
       userAgent: c.req.header("user-agent") ?? null,
@@ -373,8 +381,7 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDep
 
   app.openapi(localRegisterRoute, async (c) => {
     const body = c.req.valid("json");
-    const ipAddress =
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? c.req.header("x-real-ip") ?? null;
+    const ipAddress = extractRequestIp(c);
     const result = await deps.authService.registerLocal({
       ...body,
       acceptLanguage: c.req.header("accept-language") ?? null,
@@ -551,8 +558,7 @@ export function registerAuthRoutes(app: OpenAPIHono<AppEnv>, deps: AuthRoutesDep
     const callbackUrl = new URL(deps.oidcRedirectUri);
     callbackUrl.search = requestUrl.search;
 
-    const ipAddress =
-      c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? c.req.header("x-real-ip") ?? null;
+    const ipAddress = extractRequestIp(c);
 
     let result: Awaited<ReturnType<AuthService["handleCallback"]>>;
     try {

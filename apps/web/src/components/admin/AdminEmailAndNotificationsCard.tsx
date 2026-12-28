@@ -97,7 +97,16 @@ export function AdminEmailAndNotificationsCard() {
           ...(relayApiKeyInput ? { relayApiKey: relayApiKeyInput } : {}),
         }),
       });
-      if (!res.ok) throw new Error(t("admin.emailSaveFailed"));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string; messageCode?: string };
+        };
+        const msg =
+          body.error?.messageCode === "DEMO_RESTRICTED"
+            ? t("errors.DEMO_RESTRICTED")
+            : (body.error?.message ?? t("admin.emailSaveFailed"));
+        throw new Error(msg);
+      }
       setSmtpPasswordInput("");
       setRelayApiKeyInput("");
       notify(t("admin.emailSavedToast"), "success");
@@ -118,11 +127,20 @@ export function AdminEmailAndNotificationsCard() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ to: testRecipient.trim() || undefined }),
       });
-      const data = (await res.json().catch(() => ({}))) as { delivered?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        delivered?: boolean;
+        error?: string | { message?: string; messageCode?: string };
+      };
       if (res.ok && data.delivered) {
         notify(t("admin.emailTestSuccess"), "success");
+      } else if (typeof data.error === "object" && data.error?.messageCode === "DEMO_RESTRICTED") {
+        notify(t("errors.DEMO_RESTRICTED"), "error");
       } else {
-        notify(data.error ?? t("admin.emailTestFailed"), "error");
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : (data.error?.message ?? t("admin.emailTestFailed"));
+        notify(errMsg, "error");
       }
       await loadAll();
     } finally {

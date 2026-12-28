@@ -20,23 +20,30 @@ import { resetActiveRemindersCache } from "../hooks/useActiveReminders.ts";
 import { resetPluginUiExtensionsCache } from "../hooks/usePluginUiExtensions.ts";
 import { type SupportedLocale, useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
+import { resetMediaStore } from "../lib/mediaStore.ts";
+import { clearUxPrefs } from "../lib/uxPrefs.ts";
 
 function resetUserScopedUiCaches(): void {
   apiClient.invalidateCache();
   resetActiveRemindersCache();
   resetPluginUiExtensionsCache();
   resetUnreadCountCache();
+  clearUxPrefs();
+  resetMediaStore();
 }
 
 export interface AuthContextValue {
   loading: boolean;
   bootstrapStatus: BootstrapStatusResponse | null;
   authProviders: AuthProvidersResponse | null;
+  demoMode: boolean;
+  demoResetIntervalMinutes: number | null;
   user: UserProfile | null;
   session: SessionInfo | null;
   authError: string | null;
   sessionExpired: boolean;
   refreshAuth: (options?: { silent?: boolean }) => Promise<void>;
+  loginDemo: (persona?: "alex" | "maya") => Promise<void>;
   setUserProfile: (updated: UserProfile) => void;
   markSessionExpired: () => void;
   clearSessionExpired: () => void;
@@ -44,12 +51,16 @@ export interface AuthContextValue {
   logoutAll: () => Promise<void>;
 }
 
+const DEMO_LOGGED_OUT_KEY = "oryven.demo.loggedOut";
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatusResponse | null>(null);
   const [authProviders, setAuthProviders] = useState<AuthProvidersResponse | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoResetIntervalMinutes, setDemoResetIntervalMinutes] = useState<number | null>(null);
   const { setLocale, t, formatApiError } = useI18n();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -72,6 +83,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             (err) => ({ ok: false as const, err }),
           ),
         ]);
+        const isDemo = Boolean(providers?.demoMode);
+        setDemoMode(isDemo);
+        setDemoResetIntervalMinutes(
+          typeof providers?.demoResetIntervalMinutes === "number"
+            ? providers.demoResetIntervalMinutes
+            : null,
+        );
         setBootstrapStatus(bootstrap);
         setAuthProviders(providers);
 
@@ -103,6 +121,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           const err = meResult.err;
           if (err instanceof OryvenApiError && (err.status === 401 || err.status === 403)) {
+            const explicitlyLoggedOut = (() => {
+              try {
+                return window.sessionStorage.getItem(DEMO_LOGGED_OUT_KEY) === "1";
+              } catch {
+                return false;
+              }
+            })();
+
+            // In DEMO_MODE, automatically enter an isolated sandbox on first visit
+            if (isDemo && !explicitlyLoggedOut) {
+              try {
+                const demoAuth = await apiClient.createDemoSession("alex");
+                resetUserScopedUiCaches();
+                lastUserIdRef.current = demoAuth.user.id;
+                setUser(demoAuth.user);
+                setSession(demoAuth.session);
+                setSessionExpired(false);
+                return;
+              } catch {
+                // Fall through to unauthenticated state so user can click "Enter Demo"
+              }
+            }
+
             if (lastUserIdRef.current !== null) {
               lastUserIdRef.current = null;
               resetUserScopedUiCaches();
@@ -173,7 +214,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpired(false);
   }, []);
 
+  const loginDemo = useCallback(async (persona: "alex" | "maya" = "alex") => {
+    try {
+      window.sessionStorage.removeItem(DEMO_LOGGED_OUT_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    const demoAuth = await apiClient.createDemoSession(persona);
+    resetUserScopedUiCaches();
+    lastUserIdRef.current = demoAuth.user.id;
+    setUser(demoAuth.user);
+    setSession(demoAuth.session);
+    setSessionExpired(false);
+    window.dispatchEvent(new CustomEvent("oryven:auth-changed"));
+  }, []);
+
   const logout = useCallback(async () => {
+    if (demoMode) {
+      try {
+        window.sessionStorage.setItem(DEMO_LOGGED_OUT_KEY, "1");
+      } catch {
+        // Ignore storage errors
+      }
+    }
     try {
       await apiClient.logout();
     } catch (err) {
@@ -188,7 +251,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSessionExpired(false);
       window.dispatchEvent(new CustomEvent("oryven:auth-logout"));
     }
-  }, []);
+  }, [demoMode]);
 
   const logoutAll = useCallback(async () => {
     try {
@@ -212,11 +275,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       bootstrapStatus,
       authProviders,
+      demoMode,
+      demoResetIntervalMinutes,
       user,
       session,
       authError,
       sessionExpired,
       refreshAuth,
+      loginDemo,
       setUserProfile,
       markSessionExpired,
       clearSessionExpired,
@@ -227,11 +293,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       bootstrapStatus,
       authProviders,
+      demoMode,
+      demoResetIntervalMinutes,
       user,
       session,
       authError,
       sessionExpired,
       refreshAuth,
+      loginDemo,
       setUserProfile,
       markSessionExpired,
       clearSessionExpired,

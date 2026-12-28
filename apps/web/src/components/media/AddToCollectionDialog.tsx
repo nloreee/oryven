@@ -71,26 +71,38 @@ export function AddToCollectionDialog({
   }, [open, mediaItemId, loadCollections]);
 
   const handleAddToCollection = async (collection: CollectionSummary) => {
+    const prevCollections = collections;
     setBusyId(collection.id);
     setError(null);
+    // Optimistically mark item as added and increment item count
+    setAddedIds((prev) => ({ ...prev, [collection.id]: true }));
+    setCollections((prev) =>
+      prev.map((c) =>
+        c.id === collection.id ? { ...c, containsMediaItem: true, itemCount: c.itemCount + 1 } : c,
+      ),
+    );
     try {
       const targetId = await ensureLocalMediaItemId();
       resolvedMediaItemIdRef.current = targetId;
       await apiClient.addCollectionItem(collection.id, { mediaItemId: targetId });
-      setAddedIds((prev) => ({ ...prev, [collection.id]: true }));
       notify(t("detail.addedToCollectionToast", { name: collection.name }), "success");
-      await loadCollections(targetId);
+      void loadCollections(targetId);
     } catch (err) {
       if (err instanceof OryvenApiError && err.status === 401) {
         onUnauthorized();
         return;
       }
       if (err instanceof OryvenApiError && err.status === 409) {
-        setAddedIds((prev) => ({ ...prev, [collection.id]: true }));
         notify(t("detail.alreadyInCollectionToast", { name: collection.name }), "info");
-        await loadCollections();
+        void loadCollections();
         return;
       }
+      setCollections(prevCollections);
+      setAddedIds((prev) => {
+        const next = { ...prev };
+        delete next[collection.id];
+        return next;
+      });
       const message = formatApiError(err, t("detail.addToCollectionFailed"));
       setError(message);
       notify(message, "error");
@@ -101,18 +113,31 @@ export function AddToCollectionDialog({
 
   const handleRemoveFromCollection = async (collection: CollectionSummary) => {
     if (!collection.matchingItemId) return;
+    const prevCollections = collections;
     setBusyId(collection.id);
     setError(null);
+    setAddedIds((prev) => {
+      const next = { ...prev };
+      delete next[collection.id];
+      return next;
+    });
+    setCollections((prev) =>
+      prev.map((c) =>
+        c.id === collection.id
+          ? {
+              ...c,
+              containsMediaItem: false,
+              matchingItemId: null,
+              itemCount: Math.max(0, c.itemCount - 1),
+            }
+          : c,
+      ),
+    );
     try {
       await apiClient.removeCollectionItem(collection.id, collection.matchingItemId);
-      setAddedIds((prev) => {
-        const next = { ...prev };
-        delete next[collection.id];
-        return next;
-      });
       notify(t("detail.removedFromCollectionToast", { name: collection.name }), "info");
-      await loadCollections();
     } catch (err) {
+      setCollections(prevCollections);
       if (err instanceof OryvenApiError && err.status === 401) {
         onUnauthorized();
         return;
