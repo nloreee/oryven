@@ -15,7 +15,9 @@ import {
   Clock,
   Compass,
   FolderHeart,
+  Globe,
   Home,
+  Keyboard,
   Library,
   LogOut,
   PanelLeftClose,
@@ -31,13 +33,15 @@ import {
 import * as m from "motion/react-m";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useAuth } from "../../contexts/AuthContext.tsx";
 import { usePluginUiExtensions } from "../../hooks/usePluginUiExtensions.ts";
-import type { TranslationKey } from "../../i18n/I18nContext.tsx";
-import { useI18n } from "../../i18n/I18nContext.tsx";
-import { useRealtimeRefresh } from "../../realtime/RealtimeContext.tsx";
+import { type SupportedLocale, type TranslationKey, useI18n } from "../../i18n/I18nContext.tsx";
+import { apiClient } from "../../lib/api.ts";
+import { isTextInputFocused, useRealtimeRefresh } from "../../realtime/RealtimeContext.tsx";
 import { QuickAddModal } from "../media/QuickAddModal.tsx";
 import { SeasonalBrandAccent } from "../seasonal/SeasonalBrandAccent.tsx";
 import { CommandPalette } from "./CommandPalette.tsx";
+import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog.tsx";
 import { MobileNavigation } from "./MobileNavigation.tsx";
 import { NotificationBell } from "./NotificationBell.tsx";
 
@@ -216,7 +220,8 @@ function OryvenBrand({ collapsed = false }: { collapsed?: boolean }) {
 export function AppShell({ children, user, onLogout }: AppShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { t } = useI18n();
+  const { setUserProfile } = useAuth();
+  const { t, locale, availableLocales, setLocale } = useI18n();
   const { notify } = useToast();
   const { extensions: pluginExtensions } = usePluginUiExtensions(Boolean(user));
   const pluginNavItems = pluginExtensions.filter(
@@ -286,6 +291,7 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
   useRealtimeRefresh(["plugins"], checkAdminPluginUpdates, isAdmin);
   const [commandOpen, setCommandOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [quickAddInitialQuery, setQuickAddInitialQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -308,15 +314,76 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
   };
 
   useEffect(() => {
+    let pendingChord: string | null = null;
+    let chordTimer: number | null = null;
+
+    const clearChord = () => {
+      pendingChord = null;
+      if (chordTimer !== null) {
+        window.clearTimeout(chordTimer);
+        chordTimer = null;
+      }
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        clearChord();
         setCommandOpen((prev) => !prev);
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTextInputFocused()) return;
+
+      // Ignore single-key shortcuts while any modal/dialog is already open
+      const hasOpenDialog = Boolean(
+        document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]'),
+      );
+      if (hasOpenDialog) return;
+
+      const key = event.key;
+      const lower = key.toLowerCase();
+
+      if (pendingChord === "g") {
+        clearChord();
+        const routes: Record<string, string> = {
+          h: "/",
+          d: "/discover",
+          l: "/library",
+          c: "/collections",
+          k: "/calendar",
+          s: "/settings",
+        };
+        const target = routes[lower];
+        if (target) {
+          event.preventDefault();
+          navigate(target);
+        }
+        return;
+      }
+
+      if (key === "/") {
+        event.preventDefault();
+        setCommandOpen(true);
+      } else if (lower === "a" && !event.shiftKey) {
+        event.preventDefault();
+        setQuickAddInitialQuery("");
+        setQuickAddOpen(true);
+      } else if (key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      } else if (lower === "g" && !event.shiftKey) {
+        pendingChord = "g";
+        chordTimer = window.setTimeout(clearChord, 900);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    return () => {
+      clearChord();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [navigate]);
 
   const desktopNavRef = useRef<HTMLElement | null>(null);
   const [activePillRect, setActivePillRect] = useState<{
@@ -650,6 +717,59 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
               >
                 {t("nav.settings")}
               </DropdownItem>
+              <DropdownItem
+                icon={<Keyboard className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  close();
+                  setShortcutsOpen(true);
+                }}
+              >
+                {t("nav.shortcuts")}
+              </DropdownItem>
+              {availableLocales.length > 1 && (
+                <>
+                  <DropdownSeparator />
+                  <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-secondary">
+                      <Globe className="h-3.5 w-3.5 text-ink-muted" />
+                      {t("nav.language")}
+                    </span>
+                    <div className="inline-flex rounded-md border border-ink/[0.1] bg-canvas-subtle p-0.5">
+                      {availableLocales.map((entry) => {
+                        const active = locale === entry.code;
+                        return (
+                          <button
+                            key={entry.code}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              const nextLocale = entry.code as SupportedLocale;
+                              setLocale(nextLocale);
+                              notify(
+                                t("settings.languageUpdated", { language: entry.label }),
+                                "success",
+                              );
+                              void apiClient
+                                .updateMyProfile({ locale: nextLocale })
+                                .then((updated) => setUserProfile(updated))
+                                .catch(() => undefined);
+                              close();
+                            }}
+                            className={cn(
+                              "cursor-pointer rounded px-2 py-0.5 text-[11px] font-semibold uppercase transition-colors",
+                              active
+                                ? "bg-accent-solid text-accent-ink"
+                                : "text-ink-secondary hover:text-ink",
+                            )}
+                          >
+                            {entry.code}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
               {onLogout && (
                 <>
                   <DropdownSeparator />
@@ -873,7 +993,10 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
           setQuickAddInitialQuery(q ?? "");
           setQuickAddOpen(true);
         }}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
+
+      <KeyboardShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <QuickAddModal
         open={quickAddOpen}

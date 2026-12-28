@@ -20,12 +20,14 @@ import { resetActiveRemindersCache } from "../hooks/useActiveReminders.ts";
 import { resetPluginUiExtensionsCache } from "../hooks/usePluginUiExtensions.ts";
 import { type SupportedLocale, useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
+import { clearUxPrefs } from "../lib/uxPrefs.ts";
 
 function resetUserScopedUiCaches(): void {
   apiClient.invalidateCache();
   resetActiveRemindersCache();
   resetPluginUiExtensionsCache();
   resetUnreadCountCache();
+  clearUxPrefs();
 }
 
 export interface AuthContextValue {

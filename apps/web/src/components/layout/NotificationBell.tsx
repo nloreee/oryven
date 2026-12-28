@@ -1,5 +1,5 @@
 import { Avatar, Button } from "@oryven/ui";
-import { Bell, BellRing, CheckCheck, X } from "lucide-react";
+import { Bell, BellRing, CheckCheck, Settings, X } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -336,7 +336,7 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
           })
         )}
       </div>
-      <div className="border-t border-ink/[0.08] px-3.5 py-2">
+      <div className="space-y-0.5 border-t border-ink/[0.08] px-3.5 py-2">
         <Link
           to="/calendar"
           onClick={() => {
@@ -354,6 +354,17 @@ export function NotificationBell({ variant = "default", onNavigate }: Notificati
               {activeRemindersCount}
             </span>
           )}
+        </Link>
+        <Link
+          to="/settings?tab=notifications"
+          onClick={() => {
+            setOpen(false);
+            onNavigate?.();
+          }}
+          className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink"
+        >
+          <Settings className="h-3.5 w-3.5 text-ink-muted" />
+          {t("notificationsInbox.settingsLink")}
         </Link>
       </div>
     </>

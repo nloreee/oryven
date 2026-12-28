@@ -1,25 +1,31 @@
 import { isAdminRole, type LibraryEntry, type UserProfile } from "@oryven/shared";
-import { Badge, cn, Dialog, Input } from "@oryven/ui";
+import { Badge, cn, Dialog, Input, Skeleton, useToast } from "@oryven/ui";
 import {
   BarChart3,
+  Bell,
   Calendar,
   Clock,
   Compass,
   CornerDownLeft,
   FolderHeart,
+  Globe,
   Home,
+  Keyboard,
   Library,
+  Lock,
   Plus,
   Puzzle,
   Search,
   Settings,
   Shield,
+  Star,
   User,
   Users,
 } from "lucide-react";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useI18n } from "../../i18n/I18nContext.tsx";
+import { useAuth } from "../../contexts/AuthContext.tsx";
+import { type SupportedLocale, useI18n } from "../../i18n/I18nContext.tsx";
 import { apiClient } from "../../lib/api.ts";
 import { LIBRARY_STATUS_I18N_KEY, mediaDetailPath } from "../../lib/media.ts";
 import { MediaPoster } from "../media/MediaPoster.tsx";
@@ -29,6 +35,7 @@ export interface CommandPaletteProps {
   onClose: () => void;
   user?: UserProfile | null;
   onOpenQuickAdd: (initialQuery?: string) => void;
+  onOpenShortcuts?: () => void;
 }
 
 interface PaletteOption {
@@ -36,9 +43,17 @@ interface PaletteOption {
   onSelect: () => void;
 }
 
-export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandPaletteProps) {
+export function CommandPalette({
+  open,
+  onClose,
+  user,
+  onOpenQuickAdd,
+  onOpenShortcuts,
+}: CommandPaletteProps) {
   const navigate = useNavigate();
-  const { t } = useI18n();
+  const { setUserProfile } = useAuth();
+  const { t, locale, availableLocales, setLocale, formatNumber } = useI18n();
+  const { notify } = useToast();
 
   const [query, setQuery] = useState("");
   const [libraryMatches, setLibraryMatches] = useState<LibraryEntry[]>([]);
@@ -73,11 +88,92 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
     return base;
   }, [t, user]);
 
+  const jumpTo = useCallback(
+    (path: string) => {
+      onClose();
+      navigate(path);
+    },
+    [navigate, onClose],
+  );
+
+  const quickPreferences = useMemo(() => {
+    const items: Array<{
+      id: string;
+      label: string;
+      icon: typeof Globe;
+      onSelect: () => void;
+    }> = [];
+
+    for (const loc of availableLocales) {
+      if (loc.code === locale) continue;
+      items.push({
+        id: `pref-lang-${loc.code}`,
+        label: t("commandPalette.switchLanguageTo", { language: loc.label }),
+        icon: Globe,
+        onSelect: () => {
+          const nextLocale = loc.code as SupportedLocale;
+          setLocale(nextLocale);
+          notify(t("settings.languageUpdated", { language: loc.label }), "success");
+          void apiClient
+            .updateMyProfile({ locale: nextLocale })
+            .then((updated) => setUserProfile(updated))
+            .catch(() => undefined);
+          onClose();
+        },
+      });
+    }
+
+    items.push(
+      {
+        id: "pref-notifications",
+        label: t("commandPalette.openNotificationSettings"),
+        icon: Bell,
+        onSelect: () => jumpTo("/settings?tab=notifications"),
+      },
+      {
+        id: "pref-privacy",
+        label: t("commandPalette.openPrivacySettings"),
+        icon: Lock,
+        onSelect: () => jumpTo("/settings?tab=privacy"),
+      },
+    );
+
+    if (onOpenShortcuts) {
+      items.push({
+        id: "pref-shortcuts",
+        label: t("commandPalette.keyboardShortcuts"),
+        icon: Keyboard,
+        onSelect: () => {
+          onClose();
+          onOpenShortcuts();
+        },
+      });
+    }
+
+    return items;
+  }, [
+    availableLocales,
+    locale,
+    t,
+    setLocale,
+    notify,
+    setUserProfile,
+    onClose,
+    jumpTo,
+    onOpenShortcuts,
+  ]);
+
   const filteredNav = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return navDestinations;
     return navDestinations.filter((item) => item.label.toLowerCase().includes(q));
   }, [navDestinations, query]);
+
+  const filteredPrefs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return quickPreferences;
+    return quickPreferences.filter((item) => item.label.toLowerCase().includes(q));
+  }, [quickPreferences, query]);
 
   const searchLibrary = useCallback(async (q: string) => {
     const trimmed = q.trim();
@@ -90,6 +186,9 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
     try {
       const res = await apiClient.listLibrary({ q: trimmed, pageSize: 6 });
       setLibraryMatches(res.items);
+      if (res.items.length > 0) {
+        setActiveIndex(0);
+      }
     } catch {
       setLibraryMatches([]);
     } finally {
@@ -101,37 +200,43 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
     if (!open) return;
     const handle = window.setTimeout(() => {
       void searchLibrary(query);
-    }, 200);
+    }, 180);
     return () => window.clearTimeout(handle);
   }, [open, query, searchLibrary]);
 
-  const jumpTo = useCallback(
-    (path: string) => {
-      onClose();
-      navigate(path);
-    },
-    [navigate, onClose],
-  );
+  const hasLibrarySection = query.trim().length >= 2;
+  const prioritizeLibrary = hasLibrarySection && libraryMatches.length > 0;
 
   const flatOptions = useMemo<PaletteOption[]>(() => {
-    const opts: PaletteOption[] = [
-      {
-        id: "quick-add",
-        onSelect: () => {
-          const q = query.trim();
-          onClose();
-          onOpenQuickAdd(q);
-        },
+    const opts: PaletteOption[] = [];
+    const quickAddOpt: PaletteOption = {
+      id: "quick-add",
+      onSelect: () => {
+        const q = query.trim();
+        onClose();
+        onOpenQuickAdd(q);
       },
-    ];
-    if (query.trim().length >= 2) {
-      for (const entry of libraryMatches) {
-        opts.push({
+    };
+    const libOpts: PaletteOption[] = hasLibrarySection
+      ? libraryMatches.map((entry) => ({
           id: `lib-${entry.id}`,
           onSelect: () => jumpTo(mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType)),
-        });
-      }
+        }))
+      : [];
+
+    if (prioritizeLibrary) {
+      opts.push(...libOpts, quickAddOpt);
+    } else {
+      opts.push(quickAddOpt, ...libOpts);
     }
+
+    for (const pref of filteredPrefs) {
+      opts.push({
+        id: pref.id,
+        onSelect: pref.onSelect,
+      });
+    }
+
     for (const item of filteredNav) {
       opts.push({
         id: `nav-${item.to}`,
@@ -139,7 +244,26 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
       });
     }
     return opts;
-  }, [filteredNav, jumpTo, libraryMatches, onClose, onOpenQuickAdd, query]);
+  }, [
+    filteredNav,
+    filteredPrefs,
+    hasLibrarySection,
+    jumpTo,
+    libraryMatches,
+    onClose,
+    onOpenQuickAdd,
+    prioritizeLibrary,
+    query,
+  ]);
+
+  const optionIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let idx = 0; idx < flatOptions.length; idx += 1) {
+      const opt = flatOptions[idx];
+      if (opt) map.set(opt.id, idx);
+    }
+    return map;
+  }, [flatOptions]);
 
   const safeActiveIndex =
     flatOptions.length > 0 ? Math.min(activeIndex, flatOptions.length - 1) : 0;
@@ -163,6 +287,120 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
 
   const activeId = flatOptions[safeActiveIndex]?.id ?? "";
 
+  const quickAddBlock = (
+    <div className="space-y-1.5">
+      <div className="px-2 text-[11px] font-medium text-ink-muted">
+        {t("commandPalette.actions")}
+      </div>
+      <button
+        type="button"
+        onMouseEnter={() => setActiveIndex(optionIndexById.get("quick-add") ?? 0)}
+        onClick={() => {
+          const q = query.trim();
+          onClose();
+          onOpenQuickAdd(q);
+        }}
+        className={cn(
+          "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors",
+          activeId === "quick-add"
+            ? "border-accent/45 bg-accent/16 text-ink"
+            : "border-accent/20 bg-accent/8 text-ink-subtle hover:bg-accent/14 hover:text-ink",
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2.5">
+          <Plus className="h-4 w-4 shrink-0 text-accent-hover" />
+          <span className="truncate">
+            {query.trim()
+              ? `${t("commandPalette.searchProvidersFor")} “${query.trim()}”`
+              : t("quickAdd.title")}
+          </span>
+        </span>
+        {activeId === "quick-add" && (
+          <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-hover" />
+        )}
+      </button>
+    </div>
+  );
+
+  const libraryBlock = hasLibrarySection && (
+    <div className="space-y-1.5">
+      <div className="px-2 text-[11px] font-medium text-ink-muted">
+        {t("commandPalette.inYourLibrary")}
+      </div>
+      {searchingLibrary ? (
+        <div className="space-y-1.5 px-1">
+          <Skeleton className="h-12 w-full rounded-xl" />
+          <Skeleton className="h-12 w-full rounded-xl" />
+        </div>
+      ) : libraryMatches.length === 0 ? (
+        <div className="px-3 py-2 text-xs text-ink-muted">
+          {t("commandPalette.noLibraryMatches")}
+        </div>
+      ) : (
+        libraryMatches.map((entry) => {
+          const optionId = `lib-${entry.id}`;
+          const optionIndex = optionIndexById.get(optionId) ?? 0;
+          const isSelected = activeId === optionId;
+          return (
+            <button
+              key={entry.id}
+              type="button"
+              onMouseEnter={() => setActiveIndex(optionIndex)}
+              onClick={() => jumpTo(mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType))}
+              className={cn(
+                "flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors",
+                isSelected
+                  ? "bg-accent/14 text-ink ring-1 ring-inset ring-accent/35"
+                  : "hover:bg-surface-hover",
+              )}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="w-8 shrink-0">
+                  <MediaPoster
+                    src={entry.mediaItem?.posterUrl}
+                    alt={entry.mediaItem?.title ?? "Poster"}
+                    size="compact"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-ink">
+                    {entry.mediaItem?.title ?? t("common.untitled")}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-ink-muted">
+                    <span>
+                      {entry.mediaItem?.mediaType === "tv_show"
+                        ? t("common.tvShow")
+                        : entry.mediaItem?.mediaType === "movie"
+                          ? t("common.movie")
+                          : ""}
+                    </span>
+                    {entry.rating !== null && (
+                      <span className="inline-flex items-center gap-0.5 font-medium text-ink-subtle tabular-nums">
+                        <Star className="h-3 w-3 fill-state-amber text-state-amber" />
+                        {formatNumber(entry.rating, {
+                          minimumFractionDigits: 1,
+                          maximumFractionDigits: 1,
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Badge variant="neutral">
+                  {LIBRARY_STATUS_I18N_KEY[entry.status]
+                    ? t(LIBRARY_STATUS_I18N_KEY[entry.status])
+                    : entry.status}
+                </Badge>
+                {isSelected && <CornerDownLeft className="h-3.5 w-3.5 text-accent-hover" />}
+              </div>
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+
   return (
     <Dialog open={open} onClose={onClose} title={t("commandPalette.title")}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Keyboard navigation container for command palette */}
@@ -183,102 +421,58 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
         </div>
 
         <div className="max-h-[52vh] space-y-4 overflow-y-auto overscroll-contain pr-1">
-          {/* Quick Add / Provider Search Action */}
-          <div className="space-y-1.5">
-            <div className="px-2 text-[11px] font-medium text-ink-muted">
-              {t("commandPalette.actions")}
-            </div>
-            <button
-              type="button"
-              onMouseEnter={() => setActiveIndex(0)}
-              onClick={() => {
-                const q = query.trim();
-                onClose();
-                onOpenQuickAdd(q);
-              }}
-              className={cn(
-                "flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors",
-                activeId === "quick-add"
-                  ? "border-accent/45 bg-accent/16 text-ink"
-                  : "border-accent/20 bg-accent/8 text-ink-subtle hover:bg-accent/14 hover:text-ink",
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <Plus className="h-4 w-4 shrink-0 text-accent-hover" />
-                <span className="truncate">
-                  {query.trim()
-                    ? `${t("commandPalette.searchProvidersFor")} “${query.trim()}”`
-                    : t("quickAdd.title")}
-                </span>
-              </span>
-              {activeId === "quick-add" && (
-                <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-hover" />
-              )}
-            </button>
-          </div>
+          {prioritizeLibrary ? (
+            <>
+              {libraryBlock}
+              {quickAddBlock}
+            </>
+          ) : (
+            <>
+              {quickAddBlock}
+              {libraryBlock}
+            </>
+          )}
 
-          {/* Local Library Results */}
-          {query.trim().length >= 2 && (
+          {/* Quick Preferences (Language, Notifications, Privacy, Shortcuts) */}
+          {filteredPrefs.length > 0 && (
             <div className="space-y-1.5">
               <div className="px-2 text-[11px] font-medium text-ink-muted">
-                {t("commandPalette.inYourLibrary")}
+                {t("commandPalette.preferences")}
               </div>
-              {searchingLibrary ? (
-                <div className="px-3 py-2 text-xs text-ink-muted">{t("common.loading")}</div>
-              ) : libraryMatches.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-ink-muted">
-                  {t("commandPalette.noLibraryMatches")}
-                </div>
-              ) : (
-                libraryMatches.map((entry, idx) => {
-                  const optionId = `lib-${entry.id}`;
-                  const optionIndex = 1 + idx;
-                  const isSelected = activeId === optionId;
+              <div className="grid gap-1 sm:grid-cols-2">
+                {filteredPrefs.map((pref) => {
+                  const Icon = pref.icon;
+                  const optionIndex = optionIndexById.get(pref.id) ?? 0;
+                  const isSelected = activeId === pref.id;
                   return (
                     <button
-                      key={entry.id}
+                      key={pref.id}
                       type="button"
                       onMouseEnter={() => setActiveIndex(optionIndex)}
-                      onClick={() =>
-                        jumpTo(mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType))
-                      }
+                      onClick={pref.onSelect}
                       className={cn(
-                        "flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors",
+                        "flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors",
                         isSelected
                           ? "bg-accent/14 text-ink ring-1 ring-inset ring-accent/35"
-                          : "hover:bg-surface-hover",
+                          : "text-ink-secondary hover:bg-surface-hover hover:text-ink",
                       )}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="w-8 shrink-0">
-                          <MediaPoster
-                            src={entry.mediaItem?.posterUrl}
-                            alt={entry.mediaItem?.title ?? "Poster"}
-                            size="compact"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-ink">
-                            {entry.mediaItem?.title ?? t("common.untitled")}
-                          </div>
-                          <div className="text-xs text-ink-muted">
-                            {entry.mediaItem?.mediaType === "tv_show"
-                              ? t("common.tvShow")
-                              : entry.mediaItem?.mediaType === "movie"
-                                ? t("common.movie")
-                                : ""}
-                          </div>
-                        </div>
-                      </div>
-                      <Badge variant="neutral">
-                        {LIBRARY_STATUS_I18N_KEY[entry.status]
-                          ? t(LIBRARY_STATUS_I18N_KEY[entry.status])
-                          : entry.status}
-                      </Badge>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon
+                          className={cn(
+                            "h-4 w-4 shrink-0",
+                            isSelected ? "text-accent-hover" : "text-ink-muted",
+                          )}
+                        />
+                        <span className="truncate">{pref.label}</span>
+                      </span>
+                      {isSelected && (
+                        <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-hover" />
+                      )}
                     </button>
                   );
-                })
-              )}
+                })}
+              </div>
             </div>
           )}
 
@@ -289,11 +483,10 @@ export function CommandPalette({ open, onClose, user, onOpenQuickAdd }: CommandP
                 {t("commandPalette.goTo")}
               </div>
               <div className="grid gap-1 sm:grid-cols-2">
-                {filteredNav.map((item, idx) => {
+                {filteredNav.map((item) => {
                   const Icon = item.icon;
                   const optionId = `nav-${item.to}`;
-                  const optionIndex =
-                    1 + (query.trim().length >= 2 ? libraryMatches.length : 0) + idx;
+                  const optionIndex = optionIndexById.get(optionId) ?? 0;
                   const isSelected = activeId === optionId;
                   return (
                     <button
