@@ -11,8 +11,10 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Checkbox,
   ConfirmDialog,
   ContextMenu,
+  cn,
   Dialog,
   EmptyState,
   Input,
@@ -33,6 +35,7 @@ import {
   Copy,
   ExternalLink,
   Film,
+  GripVertical,
   Lock,
   Pencil,
   Plus,
@@ -53,6 +56,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { formatReleaseYear, mediaDetailPath, normalizeDisplayMediaType } from "../lib/media.ts";
+import { reorderArray } from "../lib/reorder.ts";
 
 export function CollectionDetailPage() {
   const { collectionId } = useParams<{ collectionId: string }>();
@@ -82,6 +86,8 @@ export function CollectionDetailPage() {
   const [deletingCollection, setDeletingCollection] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [reordering, setReordering] = useState(false);
+  const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
+  const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
   const [removingItemId, setRemovingItemId] = useState<string | null>(null);
   const [addTitleOpen, setAddTitleOpen] = useState(false);
   const [addTitleTab, setAddTitleTab] = useState<"library" | "catalog">("library");
@@ -90,6 +96,8 @@ export function CollectionDetailPage() {
   const [addCatalogResults, setAddCatalogResults] = useState<DiscoverItem[]>([]);
   const [searchingAddTitles, setSearchingAddTitles] = useState(false);
   const [addingKey, setAddingKey] = useState<string | null>(null);
+  const [selectedLibraryAddIds, setSelectedLibraryAddIds] = useState<string[]>([]);
+  const [batchAdding, setBatchAdding] = useState(false);
   const [collaborators, setCollaborators] = useState<
     Array<{
       userId: string;
@@ -344,23 +352,57 @@ export function CollectionDetailPage() {
     }
   };
 
-  const handleMoveItem = async (index: number, delta: -1 | 1) => {
+  const handleBatchAddLibraryToCollection = async () => {
+    if (!collectionId || selectedLibraryAddIds.length === 0) return;
+    setBatchAdding(true);
+    let addedCount = 0;
+    try {
+      for (const mediaItemId of selectedLibraryAddIds) {
+        try {
+          await apiClient.addCollectionItem(collectionId, { mediaItemId });
+          addedCount += 1;
+        } catch (err) {
+          if (err instanceof OryvenApiError && err.status === 401) {
+            markSessionExpired();
+            return;
+          }
+          // Ignore 409 already-in-collection duplicates and continue
+        }
+      }
+      setSelectedLibraryAddIds([]);
+      if (addedCount > 0) {
+        notify(t("collections.batchAddedToast", { count: addedCount }), "success");
+        await loadCollection(true);
+      }
+    } finally {
+      setBatchAdding(false);
+    }
+  };
+
+  const handleReorderToIndex = async (fromIndex: number, toIndex: number) => {
     if (!collectionId || !detail) return;
-    const targetIndex = index + delta;
-    if (targetIndex < 0 || targetIndex >= detail.items.length) return;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= detail.items.length ||
+      toIndex >= detail.items.length
+    ) {
+      return;
+    }
 
-    const nextIds = detail.items.map((item) => item.id);
-    const moved = nextIds[index];
-    const target = nextIds[targetIndex];
-    if (!moved || !target) return;
-    nextIds[index] = target;
-    nextIds[targetIndex] = moved;
+    const prevDetail = detail;
+    const nextItems = reorderArray(detail.items, fromIndex, toIndex);
+    const nextIds = nextItems.map((item) => item.id);
 
+    // Optimistic immediate reorder
+    setDetail({ ...detail, items: nextItems });
     setReordering(true);
     try {
       const updated = await apiClient.reorderCollectionItems(collectionId, { itemIds: nextIds });
       setDetail(updated);
     } catch (err) {
+      setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;
@@ -369,6 +411,10 @@ export function CollectionDetailPage() {
     } finally {
       setReordering(false);
     }
+  };
+
+  const handleMoveItem = async (index: number, delta: -1 | 1) => {
+    await handleReorderToIndex(index, index + delta);
   };
 
   const handleRemoveItem = async (itemId: string) => {
@@ -554,151 +600,229 @@ export function CollectionDetailPage() {
           }
         />
       ) : (
-        <ol className="space-y-3" aria-label={t("collections.orderedItemsAria")}>
-          {items.map((item, index) => {
-            const detailPath = mediaDetailPath(item.mediaItem.id, item.mediaItem.mediaType);
-            const year = formatReleaseYear(item.mediaItem.releaseDate);
-            return (
-              <li key={item.id}>
-                <ContextMenu
-                  title={item.mediaItem.title}
-                  items={[
-                    {
-                      id: "open",
-                      label: t("common.openDetails"),
-                      icon: <ExternalLink className="h-3.5 w-3.5" />,
-                      onSelect: () => navigate(detailPath),
-                    },
-                    {
-                      id: "reminder",
-                      label: hasReminderForMedia(item.mediaItem.id)
-                        ? t("reminders.editReminderMenu")
-                        : t("reminders.setReminderMenu"),
-                      icon: hasReminderForMedia(item.mediaItem.id) ? (
-                        <BellRing className="h-3.5 w-3.5 text-accent" />
-                      ) : (
-                        <Bell className="h-3.5 w-3.5" />
-                      ),
-                      onSelect: () =>
-                        setReminderTarget({
-                          mediaItemId: item.mediaItem.id,
-                          mediaType: item.mediaItem.mediaType === "tv_show" ? "tv_show" : "movie",
-                          title: item.mediaItem.title,
-                        }),
-                    },
-                    {
-                      id: "copy-link",
-                      label: t("common.copyLink"),
-                      icon: <Copy className="h-3.5 w-3.5" />,
-                      onSelect: () => {
-                        void navigator.clipboard?.writeText(
-                          `${window.location.origin}${detailPath}`,
-                        );
-                        notify(t("common.linkCopied"), "info");
-                      },
-                    },
-                    ...(canEdit
-                      ? [
-                          {
-                            id: "remove",
-                            label: t("common.remove"),
-                            icon: <Trash2 className="h-3.5 w-3.5" />,
-                            danger: true,
-                            onSelect: () => void handleRemoveItem(item.id),
-                          },
-                        ]
-                      : []),
-                  ]}
+        <div className="space-y-2.5">
+          {canEdit && items.length > 1 && (
+            <p className="text-xs text-ink-muted">{t("collections.dragToReorderHint")}</p>
+          )}
+          <ol className="space-y-3" aria-label={t("collections.orderedItemsAria")}>
+            {items.map((item, index) => {
+              const detailPath = mediaDetailPath(item.mediaItem.id, item.mediaItem.mediaType);
+              const year = formatReleaseYear(item.mediaItem.releaseDate);
+              const isDragging = draggedItemId === item.id;
+              const isDragTarget =
+                dragOverItemId === item.id && draggedItemId !== null && draggedItemId !== item.id;
+              return (
+                <li
+                  key={item.id}
+                  draggable={canEdit && !reordering}
+                  onDragStart={(e) => {
+                    if (!canEdit || reordering) return;
+                    setDraggedItemId(item.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", item.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!canEdit || !draggedItemId || draggedItemId === item.id) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragOverItemId !== item.id) {
+                      setDragOverItemId(item.id);
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverItemId === item.id) {
+                      setDragOverItemId(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (!canEdit || !draggedItemId || draggedItemId === item.id) return;
+                    const fromIdx = items.findIndex((it) => it.id === draggedItemId);
+                    const toIdx = index;
+                    setDraggedItemId(null);
+                    setDragOverItemId(null);
+                    if (fromIdx >= 0 && fromIdx !== toIdx) {
+                      void handleReorderToIndex(fromIdx, toIdx);
+                    }
+                  }}
+                  onDragEnd={() => {
+                    setDraggedItemId(null);
+                    setDragOverItemId(null);
+                  }}
                 >
-                  <div className="flex flex-col justify-between gap-4 rounded-xl border border-ink/[0.08] bg-surface p-3.5 sm:flex-row sm:items-center sm:p-4">
-                    <div className="flex items-center gap-3.5">
-                      <span className="w-7 shrink-0 text-center text-xs font-semibold text-ink-muted tabular-nums">
-                        #{index + 1}
-                      </span>
-                      <Link
-                        to={detailPath}
-                        className="w-12 shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                      >
-                        <MediaPoster
-                          src={item.mediaItem.posterUrl}
-                          alt={item.mediaItem.title}
-                          mediaType={normalizeDisplayMediaType(item.mediaItem.mediaType)}
-                          size="compact"
-                        />
-                      </Link>
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Link
-                            to={detailPath}
-                            className="text-sm font-semibold text-ink hover:text-accent-hover sm:text-base"
+                  <ContextMenu
+                    title={item.mediaItem.title}
+                    items={[
+                      {
+                        id: "open",
+                        label: t("common.openDetails"),
+                        icon: <ExternalLink className="h-3.5 w-3.5" />,
+                        onSelect: () => navigate(detailPath),
+                      },
+                      {
+                        id: "reminder",
+                        label: hasReminderForMedia(item.mediaItem.id)
+                          ? t("reminders.editReminderMenu")
+                          : t("reminders.setReminderMenu"),
+                        icon: hasReminderForMedia(item.mediaItem.id) ? (
+                          <BellRing className="h-3.5 w-3.5 text-accent" />
+                        ) : (
+                          <Bell className="h-3.5 w-3.5" />
+                        ),
+                        onSelect: () =>
+                          setReminderTarget({
+                            mediaItemId: item.mediaItem.id,
+                            mediaType: item.mediaItem.mediaType === "tv_show" ? "tv_show" : "movie",
+                            title: item.mediaItem.title,
+                          }),
+                      },
+                      {
+                        id: "copy-link",
+                        label: t("common.copyLink"),
+                        icon: <Copy className="h-3.5 w-3.5" />,
+                        onSelect: () => {
+                          void navigator.clipboard?.writeText(
+                            `${window.location.origin}${detailPath}`,
+                          );
+                          notify(t("common.linkCopied"), "info");
+                        },
+                      },
+                      ...(canEdit
+                        ? [
+                            {
+                              id: "remove",
+                              label: t("common.remove"),
+                              icon: <Trash2 className="h-3.5 w-3.5" />,
+                              danger: true,
+                              onSelect: () => void handleRemoveItem(item.id),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  >
+                    <div
+                      className={cn(
+                        "flex flex-col justify-between gap-4 rounded-xl border bg-surface p-3.5 transition-colors sm:flex-row sm:items-center sm:p-4",
+                        isDragTarget
+                          ? "border-accent bg-accent/10 ring-1 ring-accent/40"
+                          : "border-ink/[0.08]",
+                        isDragging && "opacity-55",
+                      )}
+                    >
+                      <div className="flex items-center gap-3">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            disabled={reordering}
+                            aria-label={t("collections.dragHandleAria", {
+                              title: item.mediaItem.title,
+                            })}
+                            onKeyDown={(e) => {
+                              if (e.key === "ArrowUp" && index > 0) {
+                                e.preventDefault();
+                                void handleMoveItem(index, -1);
+                              } else if (e.key === "ArrowDown" && index < items.length - 1) {
+                                e.preventDefault();
+                                void handleMoveItem(index, 1);
+                              }
+                            }}
+                            className="inline-flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-ink/[0.07] hover:text-ink active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                           >
-                            {item.mediaItem.title}
-                          </Link>
-                          <Badge
-                            variant={item.mediaItem.mediaType === "tv_show" ? "info" : "neutral"}
-                          >
-                            {item.mediaItem.mediaType === "tv_show" ? (
-                              <>
-                                <Tv className="h-3 w-3" />
-                                {t("detail.tvSeriesBadge")}
-                              </>
-                            ) : (
-                              <>
-                                <Film className="h-3 w-3" />
-                                {t("common.movie")}
-                              </>
+                            <GripVertical className="h-4 w-4" />
+                          </button>
+                        )}
+                        <span className="w-7 shrink-0 text-center text-xs font-semibold text-ink-muted tabular-nums">
+                          #{index + 1}
+                        </span>
+                        <Link
+                          to={detailPath}
+                          className="w-12 shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                        >
+                          <MediaPoster
+                            src={item.mediaItem.posterUrl}
+                            alt={item.mediaItem.title}
+                            mediaType={normalizeDisplayMediaType(item.mediaItem.mediaType)}
+                            size="compact"
+                          />
+                        </Link>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link
+                              to={detailPath}
+                              className="text-sm font-semibold text-ink hover:text-accent-hover sm:text-base"
+                            >
+                              {item.mediaItem.title}
+                            </Link>
+                            <Badge
+                              variant={item.mediaItem.mediaType === "tv_show" ? "info" : "neutral"}
+                            >
+                              {item.mediaItem.mediaType === "tv_show" ? (
+                                <>
+                                  <Tv className="h-3 w-3" />
+                                  {t("detail.tvSeriesBadge")}
+                                </>
+                              ) : (
+                                <>
+                                  <Film className="h-3 w-3" />
+                                  {t("common.movie")}
+                                </>
+                              )}
+                            </Badge>
+                            {year && (
+                              <span className="text-xs text-ink-muted tabular-nums">{year}</span>
                             )}
-                          </Badge>
-                          {year && (
-                            <span className="text-xs text-ink-muted tabular-nums">{year}</span>
-                          )}
+                          </div>
+                          {item.notes && <p className="text-xs text-ink-secondary">{item.notes}</p>}
                         </div>
-                        {item.notes && <p className="text-xs text-ink-secondary">{item.notes}</p>}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
+                        {canEdit && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={reordering || index === 0}
+                              aria-label={t("collections.moveItemUpAria", {
+                                title: item.mediaItem.title,
+                              })}
+                              onClick={() => void handleMoveItem(index, -1)}
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={reordering || index === items.length - 1}
+                              aria-label={t("collections.moveItemDownAria", {
+                                title: item.mediaItem.title,
+                              })}
+                              onClick={() => void handleMoveItem(index, 1)}
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              disabled={removingItemId === item.id}
+                              aria-label={t("collections.removeItemAria", {
+                                title: item.mediaItem.title,
+                              })}
+                              onClick={() => void handleRemoveItem(item.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              {t("common.remove")}
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </div>
-
-                    <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={reordering || index === 0}
-                        aria-label={t("collections.moveItemUpAria", {
-                          title: item.mediaItem.title,
-                        })}
-                        onClick={() => void handleMoveItem(index, -1)}
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={reordering || index === items.length - 1}
-                        aria-label={t("collections.moveItemDownAria", {
-                          title: item.mediaItem.title,
-                        })}
-                        onClick={() => void handleMoveItem(index, 1)}
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        disabled={removingItemId === item.id}
-                        aria-label={t("collections.removeItemAria", {
-                          title: item.mediaItem.title,
-                        })}
-                        onClick={() => void handleRemoveItem(item.id)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {t("common.remove")}
-                      </Button>
-                    </div>
-                  </div>
-                </ContextMenu>
-              </li>
-            );
-          })}
-        </ol>
+                  </ContextMenu>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
 
       <Card>
@@ -867,7 +991,10 @@ export function CollectionDetailPage() {
 
       <Dialog
         open={addTitleOpen}
-        onClose={() => setAddTitleOpen(false)}
+        onClose={() => {
+          setAddTitleOpen(false);
+          setSelectedLibraryAddIds([]);
+        }}
         title={t("collections.addTitleModalTitle")}
         description={t("collections.addTitleModalDesc")}
       >
@@ -923,13 +1050,28 @@ export function CollectionDetailPage() {
                 addLibraryResults.map((entry) => {
                   const title = entry.mediaItem?.title ?? t("common.untitled");
                   const alreadyIn = items.some((it) => it.mediaItem.id === entry.mediaItemId);
+                  const isChecked = selectedLibraryAddIds.includes(entry.mediaItemId);
                   const key = `lib:${entry.mediaItemId}`;
                   return (
                     <div
                       key={entry.id}
                       className="flex items-center justify-between gap-3 rounded-xl border border-ink/[0.08] bg-canvas-subtle p-2.5"
                     >
-                      <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {!alreadyIn && (
+                          <Checkbox
+                            size="sm"
+                            checked={isChecked}
+                            aria-label={t("library.selectTitleAria", { title })}
+                            onChange={() =>
+                              setSelectedLibraryAddIds((prev) =>
+                                prev.includes(entry.mediaItemId)
+                                  ? prev.filter((id) => id !== entry.mediaItemId)
+                                  : [...prev, entry.mediaItemId],
+                              )
+                            }
+                          />
+                        )}
                         <div className="w-9 shrink-0">
                           <MediaPoster
                             src={entry.mediaItem?.posterUrl}
@@ -950,7 +1092,7 @@ export function CollectionDetailPage() {
                       <Button
                         size="sm"
                         variant={alreadyIn ? "subtle" : "secondary"}
-                        disabled={alreadyIn || addingKey === key}
+                        disabled={alreadyIn || addingKey === key || batchAdding}
                         onClick={() =>
                           void handleAddMediaIdToCollection(key, entry.mediaItemId, title)
                         }
@@ -1032,6 +1174,28 @@ export function CollectionDetailPage() {
               })
             )}
           </div>
+
+          {addTitleTab === "library" && selectedLibraryAddIds.length > 0 && (
+            <div className="flex items-center justify-between gap-2 border-t border-ink/[0.08] pt-3">
+              <button
+                type="button"
+                onClick={() => setSelectedLibraryAddIds([])}
+                className="cursor-pointer text-xs text-ink-secondary hover:text-ink"
+              >
+                {t("common.clear")}
+              </button>
+              <Button
+                size="sm"
+                disabled={batchAdding}
+                onClick={() => void handleBatchAddLibraryToCollection()}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {batchAdding
+                  ? t("common.adding")
+                  : t("collections.addSelectedBtn", { count: selectedLibraryAddIds.length })}
+              </Button>
+            </div>
+          )}
         </div>
       </Dialog>
     </div>

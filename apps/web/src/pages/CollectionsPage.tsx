@@ -1,9 +1,10 @@
 import { OryvenApiError } from "@oryven/api-client";
-import type { CollectionSummary } from "@oryven/shared";
+import type { CollectionSummary, LibraryEntry } from "@oryven/shared";
 import {
   Badge,
   Button,
   buttonVariants,
+  Checkbox,
   ContextMenu,
   Dialog,
   EmptyState,
@@ -13,14 +14,24 @@ import {
   Textarea,
   useToast,
 } from "@oryven/ui";
-import { AlertCircle, Compass, Copy, ExternalLink, FolderHeart, Lock, Plus } from "lucide-react";
+import {
+  AlertCircle,
+  Compass,
+  Copy,
+  ExternalLink,
+  FolderHeart,
+  Lock,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { MediaPoster } from "../components/media/MediaPoster.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
-import { formatDisplayDate } from "../lib/media.ts";
+import { formatDisplayDate, normalizeDisplayMediaType } from "../lib/media.ts";
 import { useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
 
 export function CollectionsPage() {
@@ -38,6 +49,10 @@ export function CollectionsPage() {
   const [description, setDescription] = useState("");
   const [visibility, setVisibility] = useState<"private" | "friends" | "community">("private");
   const [creating, setCreating] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerItems, setPickerItems] = useState<LibraryEntry[]>([]);
+  const [loadingPicker, setLoadingPicker] = useState(false);
+  const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
 
   const loadCollections = useCallback(
     async (silent = false) => {
@@ -65,6 +80,43 @@ export function CollectionsPage() {
     void loadCollections();
   }, [loadCollections]);
 
+  useEffect(() => {
+    if (!createOpen) {
+      setPickerQuery("");
+      setSelectedMediaIds([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setLoadingPicker(true);
+      void apiClient
+        .listLibrary({
+          q: pickerQuery.trim() || undefined,
+          pageSize: 16,
+          sort: "updated_desc",
+        })
+        .then((res) => {
+          if (!cancelled) setPickerItems(res.items);
+        })
+        .catch(() => {
+          if (!cancelled) setPickerItems([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingPicker(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [createOpen, pickerQuery]);
+
+  const toggleSelectedMediaId = (mediaItemId: string) => {
+    setSelectedMediaIds((prev) =>
+      prev.includes(mediaItemId) ? prev.filter((id) => id !== mediaItemId) : [...prev, mediaItemId],
+    );
+  };
+
   useRealtimeRefresh(
     ["collections"],
     useCallback(() => {
@@ -82,9 +134,18 @@ export function CollectionsPage() {
         description: description.trim() ? description.trim() : null,
         visibility,
       });
+      // Add selected initial titles sequentially to preserve user selection order
+      for (const mediaItemId of selectedMediaIds) {
+        try {
+          await apiClient.addCollectionItem(created.id, { mediaItemId });
+        } catch {
+          // Ignore individual conflicts/errors and continue adding the rest
+        }
+      }
       setName("");
       setDescription("");
       setVisibility("private");
+      setSelectedMediaIds([]);
       setCreateOpen(false);
       notify(t("collections.createdNamedToast", { name: created.name }), "success");
       navigate(`/collections/${created.id}`);
@@ -284,12 +345,99 @@ export function CollectionsPage() {
             </Select>
           </div>
 
+          {/* Optional Multi-Select Initial Titles Picker */}
+          <div className="space-y-2 border-t border-ink/[0.08] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-ink-subtle">
+                {t("collections.initialTitlesLabel")}
+              </span>
+              {selectedMediaIds.length > 0 && (
+                <Badge variant="accent">
+                  {t("collections.selectedTitlesCount", { count: selectedMediaIds.length })}
+                </Badge>
+              )}
+            </div>
+            <div className="relative">
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+              />
+              <Input
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+                placeholder={t("collections.searchTitlesPlaceholder")}
+                aria-label={t("collections.searchTitlesPlaceholder")}
+                className="h-9 pr-9 pl-8 text-xs"
+              />
+              {pickerQuery && (
+                <button
+                  type="button"
+                  aria-label={t("common.clearSearch")}
+                  onClick={() => setPickerQuery("")}
+                  className="absolute top-1/2 right-1 inline-flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-ink-muted hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="max-h-40 space-y-1 overflow-y-auto overscroll-contain rounded-xl border border-ink/[0.08] bg-canvas-subtle p-1.5">
+              {loadingPicker && pickerItems.length === 0 ? (
+                <div className="space-y-1.5 p-1">
+                  <Skeleton className="h-9 w-full rounded-lg" />
+                  <Skeleton className="h-9 w-full rounded-lg" />
+                </div>
+              ) : pickerItems.length === 0 ? (
+                <p className="px-2 py-3 text-center text-xs text-ink-muted">
+                  {t("commandPalette.noLibraryMatches")}
+                </p>
+              ) : (
+                pickerItems.map((entry) => {
+                  const title = entry.mediaItem?.title ?? t("common.untitled");
+                  const checked = selectedMediaIds.includes(entry.mediaItemId);
+                  return (
+                    <label
+                      key={entry.id}
+                      htmlFor={`create-col-pick-${entry.id}`}
+                      className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-surface-hover"
+                    >
+                      <Checkbox
+                        id={`create-col-pick-${entry.id}`}
+                        size="sm"
+                        checked={checked}
+                        onChange={() => toggleSelectedMediaId(entry.mediaItemId)}
+                      />
+                      <div className="w-6 shrink-0">
+                        <MediaPoster
+                          src={entry.mediaItem?.posterUrl}
+                          alt={title}
+                          mediaType={normalizeDisplayMediaType(entry.mediaItem?.mediaType)}
+                          size="compact"
+                        />
+                      </div>
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{title}</span>
+                      <span className="shrink-0 text-[11px] text-ink-muted">
+                        {entry.mediaItem?.mediaType === "tv_show"
+                          ? t("common.tvShow")
+                          : t("common.movie")}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
           <div className="flex items-center justify-end gap-2.5 pt-2">
             <Button variant="ghost" onClick={() => setCreateOpen(false)}>
               {t("common.cancel")}
             </Button>
             <Button type="submit" disabled={creating || !name.trim()}>
-              {creating ? t("common.saving") : t("collections.newCollection")}
+              {creating
+                ? t("common.saving")
+                : selectedMediaIds.length > 0
+                  ? t("collections.createWithCountBtn", { count: selectedMediaIds.length })
+                  : t("collections.newCollection")}
             </Button>
           </div>
         </form>
