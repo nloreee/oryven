@@ -4,10 +4,18 @@ This guide explains how to upgrade an existing self-hosted Oryven Docker Compose
 
 ## 1. Before You Upgrade
 
-1. **Back up PostgreSQL first (recommended before `v1.2.3`, mandatory if upgrading from `v1.2.0` or earlier)** using the built-in script or `pg_dump`:
+1. **Back up PostgreSQL first (recommended before `v1.2.3`, mandatory if upgrading from `v1.2.0` or earlier)** using the built-in script or `pg_dump` (see the full [Backup & Restore Guide](../operations/backup-and-restore.md)):
 
    ```sh
-   ./infrastructure/scripts/backup-db.sh
+   ./infrastructure/scripts/backup-db.sh ./backups 14
+   ```
+
+   For major/minor upgrades, also archive the `storage-data` volume (`/var/lib/oryven`):
+
+   ```sh
+   docker compose -f docker-compose.prod.yml exec -T oryven_api \
+     tar -czf - -C /var/lib/oryven . \
+     > "./backups/oryven-storage-pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
    ```
 
    > **Important (`0046_unify_follow_friendships.sql` & `0047_fix_rls_bypass_value.sql`):** Upgrading from `v1.2.2` requires no new database migrations. If upgrading from `v1.2.1`, `0047_fix_rls_bypass_value.sql` aligns RLS policies on `user_notifications` and `user_tv_ignores` (no data mutation). If upgrading from `v1.2.0` or earlier, `0046_unify_follow_friendships.sql` also migrates `user_friendships` into bidirectional `user_follows` and sets `auto_publish_activity` default to `true`. Always take a full PostgreSQL backup before upgrading.
@@ -56,19 +64,23 @@ Confirm that:
 - `oryven_postgres`, `oryven_api`, `oryven_worker`, and `oryven_web` are healthy.
 - `GET /api/v1/system` reports `"version": "1.2.3"`.
 
-## 4. Rollback
+## 4. Realistic Rollback
 
-If you need to roll back:
+Drizzle SQL migrations in Oryven are **forward-only**: simply reverting `ORYVEN_VERSION` to an older tag without restoring the database can fail if the newer release added or altered tables, columns, or RLS policies.
+
+To roll back cleanly:
 
 1. Stop the application containers (**without `-v`**):
 
    ```sh
-   docker compose stop oryven_web oryven_api oryven_worker
+   docker compose -f docker-compose.prod.yml stop oryven_web oryven_api oryven_worker
    ```
 2. Restore the PostgreSQL backup taken in Step 1 (generated with `--clean --if-exists`):
 
    ```sh
-   gunzip -c ./backups/oryven-oryven-<TIMESTAMP>.sql.gz | docker exec -i oryven_postgres psql -v ON_ERROR_STOP=1 -U oryven -d oryven
+   gunzip -c ./backups/oryven-oryven-<TIMESTAMP>.sql.gz \
+     | docker exec -i oryven_postgres psql -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-oryven}" -d "${POSTGRES_DB:-oryven}"
    ```
-3. Check out the previous Git tag/commit (or revert `ORYVEN_VERSION` in `.env` for `docker-compose.prod.yml`).
-4. Start the previous stack (`docker compose up -d --build` or `docker compose -f docker-compose.prod.yml up -d`).
+3. _(Optional)_ If you also backed up `storage-data` and want to revert installed plugins or uploads, restore the storage archive as described in the [Backup & Restore Guide](../operations/backup-and-restore.md).
+4. Revert `ORYVEN_VERSION` in `.env` to the previous release tag (or check out the previous Git tag if building from source).
+5. Start the previous stack (`docker compose -f docker-compose.prod.yml up -d` or `docker compose up -d --build`) and verify `/health`, `/ready`, and `/api/v1/system`.

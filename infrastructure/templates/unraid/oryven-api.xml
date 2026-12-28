@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>oryven_api</Name>
+  <Repository>ghcr.io/nloreee/oryven-api:1.2.3</Repository>
+  <Registry>https://ghcr.io/nloreee/oryven-api</Registry>
+  <Network>oryven_internal</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/nloreee/oryven/issues</Support>
+  <Project>https://oryven.dpdns.org/</Project>
+  <Overview>Oryven API Server (Hono REST API, WebSocket realtime hub, PostgreSQL 18 RLS enforcement, and sandboxed plugin runtime). Must be named oryven_api on the shared oryven_internal Docker network so oryven_web can proxy /api/ and /api/v1/realtime/ws to http://oryven_api:3001.</Overview>
+  <Category>MediaApp:Other Productivity:</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/nloreee/oryven/main/infrastructure/templates/unraid/oryven-api.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/nloreee/oryven/main/apps/web/public/icons/icon-512.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Requires PostgreSQL 18 (oryven_postgres) initialized by oryven_migrate on the shared oryven_internal Docker network.</Requires>
+  <Config Name="Storage Data" Target="/var/lib/oryven" Default="/mnt/user/appdata/oryven/storage" Mode="rw" Description="Persistent storage for setup-token.txt, uploads, and plugin data." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/oryven/storage</Config>
+  <Config Name="Database URL" Target="DATABASE_URL" Default="postgres://oryven_app:oryven_app_change_me@oryven_postgres:5432/oryven" Mode="" Description="PostgreSQL connection string using the non-superuser oryven_app runtime role." Type="Variable" Display="always" Required="true" Mask="true">postgres://oryven_app:oryven_app_change_me@oryven_postgres:5432/oryven</Config>
+  <Config Name="TMDB API Key" Target="TMDB_API_KEY" Default="" Mode="" Description="TMDB v3 API key or v4 Read Access Token for movie, TV, and anime metadata." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Public App URL" Target="APP_URL" Default="http://localhost:8080" Mode="" Description="Public URL where users access Oryven (e.g. https://oryven.example.com)." Type="Variable" Display="always" Required="true" Mask="false">http://localhost:8080</Config>
+  <Config Name="CORS Origin" Target="CORS_ORIGIN" Default="http://localhost:8080" Mode="" Description="Allowed CORS origin matching APP_URL." Type="Variable" Display="always" Required="true" Mask="false">http://localhost:8080</Config>
+  <Config Name="Setup Token (Optional)" Target="ORYVEN_SETUP_TOKEN" Default="" Mode="" Description="Optional pre-seeded setup token (min 24 chars). Leave empty to auto-generate /var/lib/oryven/setup-token.txt." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Node Environment" Target="NODE_ENV" Default="production" Mode="" Description="Runtime environment." Type="Variable" Display="advanced" Required="true" Mask="false">production</Config>
+  <Config Name="API Host" Target="API_HOST" Default="0.0.0.0" Mode="" Description="Internal API bind host." Type="Variable" Display="advanced" Required="true" Mask="false">0.0.0.0</Config>
+  <Config Name="API Port" Target="API_PORT" Default="3001" Mode="" Description="Internal API port (must remain 3001 for oryven_web proxy)." Type="Variable" Display="advanced" Required="true" Mask="false">3001</Config>
+  <Config Name="Data Directory" Target="ORYVEN_DATA_DIR" Default="/var/lib/oryven" Mode="" Description="Internal data directory matching the /var/lib/oryven mount." Type="Variable" Display="advanced" Required="true" Mask="false">/var/lib/oryven</Config>
+  <Config Name="Log Level" Target="LOG_LEVEL" Default="info" Mode="" Description="Log verbosity: debug, info, warn, or error." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
+  <Config Name="Public Registration Enabled" Target="PUBLIC_REGISTRATION_ENABLED" Default="false" Mode="" Description="Allow open user registration (true or false)." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Session Cookie Secure" Target="SESSION_COOKIE_SECURE" Default="" Mode="" Description="Set to false only for plain HTTP LAN access; leave empty for HTTPS production." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="OIDC Issuer URL" Target="OIDC_ISSUER_URL" Default="" Mode="" Description="Optional OpenID Connect discovery issuer URL." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="OIDC Client ID" Target="OIDC_CLIENT_ID" Default="" Mode="" Description="Optional OpenID Connect client ID." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="OIDC Client Secret" Target="OIDC_CLIENT_SECRET" Default="" Mode="" Description="Optional OpenID Connect client secret." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="OIDC Redirect URI" Target="OIDC_REDIRECT_URI" Default="" Mode="" Description="Optional OIDC callback URL (defaults to APP_URL/api/v1/auth/callback)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>oryven_worker</Name>
+  <Repository>ghcr.io/nloreee/oryven-worker:1.2.3</Repository>
+  <Registry>https://ghcr.io/nloreee/oryven-worker</Registry>
+  <Network>oryven_internal</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/nloreee/oryven/issues</Support>
+  <Project>https://oryven.dpdns.org/</Project>
+  <Overview>Oryven Background Worker. Processes asynchronous PostgreSQL jobs including media reminders, Web Push and email notifications, catalog metadata refreshes, and plugin tasks.</Overview>
+  <Category>MediaApp:Other Productivity:</Category>
+  <WebUI/>
+  <TemplateURL>https://raw.githubusercontent.com/nloreee/oryven/main/infrastructure/templates/unraid/oryven-worker.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/nloreee/oryven/main/apps/web/public/icons/icon-512.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Requires PostgreSQL 18 (oryven_postgres) initialized by oryven_migrate and the shared /var/lib/oryven storage path on network oryven_internal.</Requires>
+  <Config Name="Storage Data" Target="/var/lib/oryven" Default="/mnt/user/appdata/oryven/storage" Mode="rw" Description="Shared persistent storage directory (must match oryven_api)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/oryven/storage</Config>
+  <Config Name="Database URL" Target="DATABASE_URL" Default="postgres://oryven_app:oryven_app_change_me@oryven_postgres:5432/oryven" Mode="" Description="PostgreSQL connection string using the non-superuser oryven_app runtime role." Type="Variable" Display="always" Required="true" Mask="true">postgres://oryven_app:oryven_app_change_me@oryven_postgres:5432/oryven</Config>
+  <Config Name="Node Environment" Target="NODE_ENV" Default="production" Mode="" Description="Runtime environment." Type="Variable" Display="advanced" Required="true" Mask="false">production</Config>
+  <Config Name="Worker ID" Target="WORKER_ID" Default="oryven_worker-1" Mode="" Description="Identifier stored in job_queue.locked_by." Type="Variable" Display="advanced" Required="false" Mask="false">oryven_worker-1</Config>
+  <Config Name="Poll Interval (ms)" Target="WORKER_POLL_INTERVAL_MS" Default="2000" Mode="" Description="Job queue polling interval in milliseconds." Type="Variable" Display="advanced" Required="false" Mask="false">2000</Config>
+  <Config Name="Concurrency" Target="WORKER_CONCURRENCY" Default="2" Mode="" Description="Maximum concurrent jobs (1-32)." Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="Health Host" Target="WORKER_HEALTH_HOST" Default="0.0.0.0" Mode="" Description="Internal healthcheck bind host." Type="Variable" Display="advanced" Required="true" Mask="false">0.0.0.0</Config>
+  <Config Name="Health Port" Target="WORKER_HEALTH_PORT" Default="3002" Mode="" Description="Internal healthcheck port." Type="Variable" Display="advanced" Required="true" Mask="false">3002</Config>
+  <Config Name="Log Level" Target="LOG_LEVEL" Default="info" Mode="" Description="Log verbosity: debug, info, warn, or error." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
+</Container>
