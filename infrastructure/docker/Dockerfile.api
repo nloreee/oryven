@@ -24,6 +24,8 @@ COPY packages/plugin-sdk ./packages/plugin-sdk
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 COPY CHANGELOG.md ./CHANGELOG.md
+COPY scripts/generate-demo-catalog-snapshot.ts ./scripts/generate-demo-catalog-snapshot.ts
+COPY infrastructure/demo/catalog-snapshot.json ./demo/catalog-snapshot.json
 RUN bun --filter @oryven/api build
 
 FROM oven/bun:1.5-alpine AS runner
@@ -36,6 +38,8 @@ RUN addgroup -S oryven && adduser -S oryven -G oryven && mkdir -p /var/lib/oryve
 COPY --from=builder --chown=oryven:oryven /app/apps/api/dist ./dist
 COPY --from=builder --chown=oryven:oryven /app/packages/database/drizzle ./drizzle
 COPY --from=builder --chown=oryven:oryven /app/CHANGELOG.md ./CHANGELOG.md
+COPY --from=builder --chown=oryven:oryven /app/scripts/generate-demo-catalog-snapshot.ts ./scripts/generate-demo-catalog-snapshot.ts
+COPY --from=builder --chown=oryven:oryven /app/demo/catalog-snapshot.json ./demo/catalog-snapshot.json
 
 USER oryven
 EXPOSE 3001
