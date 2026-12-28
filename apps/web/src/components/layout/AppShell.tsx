@@ -882,6 +882,34 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
           collapsed ? "lg:pl-[72px]" : "lg:pl-60",
         )}
       >
+        {/* Mobile & PWA Top Utility Bar: 1-tap Search, Quick Add & Notifications (hands off cleanly to scroll pill) */}
+        <header className="flex h-13 items-center justify-between gap-2 border-b border-ink/[0.08] bg-canvas/85 px-4 backdrop-blur-md lg:hidden">
+          <OryvenBrand />
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label={t("nav.searchAria")}
+              onClick={() => setCommandOpen(true)}
+              className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-ink/[0.09] bg-surface text-ink-secondary transition-colors hover:border-accent/35 hover:text-ink active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={t("quickAdd.title")}
+              onClick={() => {
+                setQuickAddInitialQuery("");
+                setQuickAddOpen(true);
+              }}
+              className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-ink shadow-[0_2px_10px_rgba(229,160,13,0.28)] transition-colors hover:bg-accent-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <Plus className="h-4 w-4 stroke-[2.5]" />
+            </button>
+            {user && <NotificationBell variant="mobile-sheet" />}
+          </div>
+        </header>
+
         {/* Sticky Desktop Top Utility Bar */}
         <header className="sticky top-0 z-20 hidden h-14 items-center justify-between gap-4 border-b border-ink/[0.08] bg-canvas/85 px-6 backdrop-blur-md lg:flex lg:px-10">
           <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink-secondary">
