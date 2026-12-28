@@ -40,10 +40,12 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom";
 import { NotificationChannelsPanel } from "../components/notifications/NotificationChannelsPanel.tsx";
 import { UsernameField } from "../components/profile/UsernameField.tsx";
+import { InstallPwaGuideContent } from "../components/pwa/InstallPwaGuide.tsx";
 import { AvatarCropDialog } from "../components/settings/AvatarCropDialog.tsx";
 import { PrivacySettingsPanel } from "../components/settings/PrivacySettingsPanel.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useSeasonal } from "../contexts/SeasonalContext.tsx";
+import { usePwaInstall } from "../hooks/usePwaInstall.ts";
 import { type SupportedLocale, useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import { detectSessionDevice } from "../lib/device.ts";
@@ -83,6 +85,7 @@ export function SettingsPage() {
   const { instanceEnabled } = useSeasonal();
   const { locale, availableLocales, setLocale, t, formatApiError, formatPlural } = useI18n();
   const { notify } = useToast();
+  const { isInstalled: isPwaInstalled } = usePwaInstall();
   const [savingSeasonal, setSavingSeasonal] = useState(false);
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -969,6 +972,21 @@ export function SettingsPage() {
                     }}
                   />
                 </label>
+              </CardContent>
+            </Card>
+          )}
+
+          {activeTab === "account" && !isPwaInstalled && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Smartphone className="h-4 w-4 text-accent" />
+                  {t("pwaInstall.title")}
+                </CardTitle>
+                <CardDescription>{t("pwaInstall.subtitle")}</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <InstallPwaGuideContent />
               </CardContent>
             </Card>
           )}

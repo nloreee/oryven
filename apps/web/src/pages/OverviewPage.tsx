@@ -34,6 +34,7 @@ import {
   Clock,
   Compass,
   Copy,
+  Download,
   ExternalLink,
   Film,
   Library,
@@ -43,7 +44,9 @@ import {
   Plus,
   Repeat,
   Search,
+  Smartphone,
   Sparkles,
+  X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -56,8 +59,10 @@ import {
   CreateReminderModal,
   type ReminderEpisodeOption,
 } from "../components/notifications/CreateReminderModal.tsx";
+import { InstallPwaDialog } from "../components/pwa/InstallPwaGuide.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useActiveReminders } from "../hooks/useActiveReminders.ts";
+import { usePwaInstall } from "../hooks/usePwaInstall.ts";
 import { useI18n } from "../i18n/I18nContext.tsx";
 import { apiClient } from "../lib/api.ts";
 import {
@@ -77,7 +82,17 @@ import {
   patchLibraryEntryOptimistic,
   useMediaStoreVersion,
 } from "../lib/mediaStore.ts";
+import { isMobilePwaPlatform } from "../lib/pwaInstall.ts";
 import { type RealtimeBatch, useRealtimeRefresh } from "../realtime/RealtimeContext.tsx";
+
+function getTrendingGridColumns(width: number): number {
+  if (width >= 1536) return 7;
+  if (width >= 1280) return 6;
+  if (width >= 1024) return 5;
+  if (width >= 768) return 4;
+  if (width >= 640) return 3;
+  return 2;
+}
 
 function getGreetingKey():
   | "home.greetingMorning"
@@ -126,6 +141,18 @@ export function OverviewPage() {
   const { notify } = useToast();
   const { hasReminderForMedia, hasEpisodeReminder } = useActiveReminders();
   const mediaStoreVersion = useMediaStoreVersion();
+  const {
+    isInstalled: isPwaInstalled,
+    platform: pwaPlatform,
+    canNativeInstall,
+    triggerNativeInstall,
+    bannerDismissed,
+    dismissBanner,
+  } = usePwaInstall();
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [trendingColumns, setTrendingColumns] = useState(() =>
+    getTrendingGridColumns(window.innerWidth),
+  );
   const [reminderTarget, setReminderTarget] = useState<{
     mediaItemId: string | null;
     mediaType: "movie" | "tv_show";
@@ -222,12 +249,18 @@ export function OverviewPage() {
     setTrendingLoading(true);
     try {
       const res = await apiClient.getTrendingDiscover({ type: "all", page: 1 });
-      setTrendingItems(res.items.slice(0, 10));
+      setTrendingItems(res.items);
     } catch {
       setTrendingItems([]);
     } finally {
       setTrendingLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const updateColumns = () => setTrendingColumns(getTrendingGridColumns(window.innerWidth));
+    window.addEventListener("resize", updateColumns);
+    return () => window.removeEventListener("resize", updateColumns);
   }, []);
 
   useEffect(() => {
@@ -809,6 +842,63 @@ export function OverviewPage() {
           })}
         </section>
       </header>
+
+      {/* Subtle Mobile Browser PWA Install Banner (never shown on desktop or inside installed PWA) */}
+      {!isPwaInstalled && !bannerDismissed && isMobilePwaPlatform(pwaPlatform) && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-accent/30 bg-accent/10 px-3.5 py-2.5 lg:hidden">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent/20 text-accent-hover">
+              <Smartphone className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-ink">
+                {t("pwaInstall.bannerTitle")}
+              </div>
+              <p className="truncate text-[11px] text-ink-secondary">
+                {t("pwaInstall.bannerSubtitle")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {canNativeInstall ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  void triggerNativeInstall().then((outcome) => {
+                    if (outcome === "accepted") {
+                      notify(t("pwaInstall.installedToast"), "success");
+                    } else if (outcome === "unavailable") {
+                      setInstallGuideOpen(true);
+                    }
+                  });
+                }}
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t("pwaInstall.bannerActionInstall")}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setInstallGuideOpen(true)}
+              >
+                {t("pwaInstall.bannerActionGuide")}
+              </Button>
+            )}
+            <button
+              type="button"
+              aria-label={t("pwaInstall.dismissBannerAria")}
+              onClick={dismissBanner}
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-ink/[0.08] hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Error banner with retry */}
       {homeError && (
@@ -1406,14 +1496,14 @@ export function OverviewPage() {
         />
 
         {trendingLoading ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {["tr1", "tr2", "tr3", "tr4", "tr5"].map((key) => (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+            {Array.from({ length: trendingColumns }, (_, i) => `tr-${i}`).map((key) => (
               <PosterSkeleton key={key} />
             ))}
           </div>
         ) : trendingItems.length > 0 ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {trendingItems.map((item, idx) => {
+          <div className="stagger-grid grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+            {trendingItems.slice(0, Math.max(6, trendingColumns * 2)).map((item, idx) => {
               const year = formatReleaseYear(item.releaseDate);
               const href =
                 item.mediaType === "tv_show"
@@ -1499,6 +1589,7 @@ export function OverviewPage() {
           ensureLocalMediaItemId={reminderTarget.ensureLocalMediaItemId}
         />
       )}
+      <InstallPwaDialog open={installGuideOpen} onClose={() => setInstallGuideOpen(false)} />
     </div>
   );
 }

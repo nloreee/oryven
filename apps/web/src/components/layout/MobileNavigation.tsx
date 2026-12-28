@@ -14,6 +14,7 @@ import {
   Puzzle,
   Search,
   Shield,
+  Smartphone,
   X,
 } from "lucide-react";
 import { AnimatePresence } from "motion/react";
@@ -21,8 +22,11 @@ import * as m from "motion/react-m";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext.tsx";
+import { usePwaInstall } from "../../hooks/usePwaInstall.ts";
 import { type SupportedLocale, type TranslationKey, useI18n } from "../../i18n/I18nContext.tsx";
 import { apiClient } from "../../lib/api.ts";
+import { isMobilePwaPlatform } from "../../lib/pwaInstall.ts";
+import { InstallPwaDialog } from "../pwa/InstallPwaGuide.tsx";
 import { NotificationBell } from "./NotificationBell.tsx";
 
 export interface MobileNavItem {
@@ -63,7 +67,9 @@ export function MobileNavigation({
   const { setUserProfile } = useAuth();
   const { t, locale, availableLocales, setLocale } = useI18n();
   const { notify } = useToast();
+  const { isInstalled: isPwaInstalled, platform: pwaPlatform } = usePwaInstall();
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const [mobileHeaderCompact, setMobileHeaderCompact] = useState(false);
   const moreSheetRef = useRef<HTMLDivElement>(null);
 
@@ -535,6 +541,26 @@ export function MobileNavigation({
                 </div>
               )}
 
+              {/* Add to Home Screen Guide CTA (mobile browsers only; hidden automatically inside installed PWA) */}
+              {!isPwaInstalled && isMobilePwaPlatform(pwaPlatform) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreSheetOpen(false);
+                    setInstallGuideOpen(true);
+                  }}
+                  className="mt-2.5 flex min-h-10 w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 text-left transition-colors hover:bg-accent/15 active:scale-[0.98]"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Smartphone className="h-4 w-4 shrink-0 text-accent-hover" />
+                    <span className="truncate text-xs font-semibold text-ink">
+                      {t("pwaInstall.mobileSheetCta")}
+                    </span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-accent-hover" />
+                </button>
+              )}
+
               {/* Bottom Segmented Utility Dock: responsive stacked cells on narrow phones, horizontal on wider */}
               <div className="mt-4 flex items-stretch gap-1 rounded-2xl border border-ink/[0.08] bg-canvas-subtle/90 p-1.5">
                 {moreAccountItems
@@ -598,6 +624,8 @@ export function MobileNavigation({
           </m.dialog>
         )}
       </AnimatePresence>
+
+      <InstallPwaDialog open={installGuideOpen} onClose={() => setInstallGuideOpen(false)} />
     </>
   );
 }
