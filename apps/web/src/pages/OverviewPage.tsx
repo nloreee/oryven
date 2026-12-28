@@ -4,6 +4,7 @@ import {
   type DiscoverItem,
   isDateInFuture,
   type LibraryEntry,
+  type LibraryStatus,
   type NextUpItem,
   type PlaybackProgressEntry,
   type StatisticsOverviewResponse,
@@ -24,6 +25,7 @@ import {
 } from "@oryven/ui";
 import {
   ArrowRight,
+  Ban,
   Bell,
   BellRing,
   Bookmark,
@@ -36,6 +38,7 @@ import {
   Film,
   Library,
   MonitorPlay,
+  PauseCircle,
   PlayCircle,
   Plus,
   Repeat,
@@ -64,6 +67,7 @@ import {
   formatEpisodeCode,
   formatReleaseYear,
   formatRuntime,
+  LIBRARY_STATUS_I18N_KEY,
   mediaDetailPath,
   normalizeDisplayMediaType,
 } from "../lib/media.ts";
@@ -348,7 +352,11 @@ export function OverviewPage() {
   };
 
   const handleQuickLogNextEpisode = async (item: NextUpItem) => {
+    const prevNextUp = nextUpItems;
+    const prevCounts = counts;
     setLoggingNextUpId(item.nextEpisode.id);
+    // Optimistically remove the logged episode card so the user sees instant feedback without a full-page reload
+    setNextUpItems((prev) => prev.filter((entry) => entry.mediaItemId !== item.mediaItemId));
     try {
       await apiClient.logActivity({
         mediaItemId: item.mediaItemId,
@@ -362,8 +370,33 @@ export function OverviewPage() {
         }),
         "success",
       );
-      await loadHome();
+      // Silent targeted refresh so the next episode advances smoothly without replacing the dashboard with skeletons
+      void Promise.all([
+        apiClient
+          .getNextUp()
+          .then((res) => {
+            setNextUpItems(res.items);
+            setUpcomingNextUp(res.upcoming ?? []);
+          })
+          .catch(() => {}),
+        apiClient
+          .listActivities({ page: 1, pageSize: 12 })
+          .then((res) => {
+            setAllActivities(res.items);
+            setRecentWatches(res.items.slice(0, 6));
+          })
+          .catch(() => {}),
+        apiClient
+          .listLibrary({ page: 1, pageSize: 24, status: "in_progress", sort: "updated_desc" })
+          .then((res) => {
+            setInProgressItems(res.items);
+            setCounts((prev) => ({ ...prev, inProgress: res.pagination.totalItems }));
+          })
+          .catch(() => {}),
+      ]);
     } catch (err) {
+      setNextUpItems(prevNextUp);
+      setCounts(prevCounts);
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;
@@ -372,6 +405,74 @@ export function OverviewPage() {
     } finally {
       setLoggingNextUpId(null);
     }
+  };
+
+  const handleOptimisticCardPatch = (
+    entry: LibraryEntry,
+    patch: { status?: LibraryStatus; inWatchlist?: boolean },
+    toastMessage: string,
+  ) => {
+    const prevInProgress = inProgressItems;
+    const prevWatchlist = watchlistItems;
+    const prevCounts = counts;
+
+    const applyPatch = (item: LibraryEntry): LibraryEntry =>
+      item.id === entry.id
+        ? {
+            ...item,
+            ...(patch.status !== undefined ? { status: patch.status } : {}),
+            ...(patch.inWatchlist !== undefined ? { inWatchlist: patch.inWatchlist } : {}),
+          }
+        : item;
+
+    setInProgressItems((prev) =>
+      prev.map(applyPatch).filter((item) => item.status === "in_progress"),
+    );
+    setWatchlistItems((prev) =>
+      prev.map(applyPatch).filter((item) => item.inWatchlist && item.status !== "dropped"),
+    );
+    setCounts((prev) => ({
+      ...prev,
+      inProgress:
+        patch.status !== undefined && patch.status !== entry.status
+          ? Math.max(
+              0,
+              prev.inProgress +
+                (patch.status === "in_progress" ? 1 : 0) -
+                (entry.status === "in_progress" ? 1 : 0),
+            )
+          : prev.inProgress,
+      completed:
+        patch.status !== undefined && patch.status !== entry.status
+          ? Math.max(
+              0,
+              prev.completed +
+                (patch.status === "completed" ? 1 : 0) -
+                (entry.status === "completed" ? 1 : 0),
+            )
+          : prev.completed,
+      watchlist:
+        patch.inWatchlist !== undefined && patch.inWatchlist !== entry.inWatchlist
+          ? Math.max(0, prev.watchlist + (patch.inWatchlist ? 1 : -1))
+          : prev.watchlist,
+    }));
+
+    void apiClient
+      .updateLibraryEntry(entry.id, patch)
+      .then(() => {
+        notify(toastMessage, "success");
+        void loadHome(true);
+      })
+      .catch((err) => {
+        setInProgressItems(prevInProgress);
+        setWatchlistItems(prevWatchlist);
+        setCounts(prevCounts);
+        if (err instanceof OryvenApiError && err.status === 401) {
+          markSessionExpired();
+          return;
+        }
+        notify(formatApiError(err, t("errors.INTERNAL_ERROR")), "error");
+      });
   };
 
   const displayName = user?.displayName ?? user?.username ?? "there";
@@ -387,6 +488,7 @@ export function OverviewPage() {
       mediaType: "movie" | "tv_show";
       ensureLocalMediaItemId?: () => Promise<string>;
     },
+    nextUpItem?: NextUpItem | null,
   ): ContextMenuAction[] => {
     const actions: ContextMenuAction[] = [
       {
@@ -396,6 +498,19 @@ export function OverviewPage() {
         onSelect: () => navigate(href),
       },
     ];
+    if (nextUpItem) {
+      const epCode = formatEpisodeCode(
+        nextUpItem.nextEpisode.seasonNumber,
+        nextUpItem.nextEpisode.episodeNumber,
+      );
+      actions.push({
+        id: "watch-next",
+        label: `${t("common.markWatched")} (${epCode})`,
+        icon: <Check className="h-3.5 w-3.5" />,
+        disabled: loggingNextUpId === nextUpItem.nextEpisode.id,
+        onSelect: () => void handleQuickLogNextEpisode(nextUpItem),
+      });
+    }
     const resolvedReminderMedia =
       reminderMedia ??
       (entry
@@ -429,28 +544,88 @@ export function OverviewPage() {
     if (entry) {
       actions.push(
         {
-          id: "toggle-watchlist",
-          label: entry.inWatchlist ? t("library.removeFromWatchlist") : t("detail.addToWatchlist"),
-          icon: <Bookmark className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            void apiClient
-              .updateLibraryEntry(entry.id, { inWatchlist: !entry.inWatchlist })
-              .then(() => loadHome(true))
-              .then(() => notify(t("home.titleUpdatedToast", { title }), "success"))
-              .catch(() => {});
-          },
+          id: "in-progress",
+          label: t("discover.markInProgress"),
+          icon: <PlayCircle className="h-3.5 w-3.5" />,
+          disabled: entry.status === "in_progress",
+          separatorBefore: true,
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "in_progress" },
+              t("library.statusUpdatedToast", {
+                title,
+                status: t(LIBRARY_STATUS_I18N_KEY.in_progress),
+              }),
+            ),
         },
         {
           id: "mark-completed",
-          label: t("common.completed"),
+          label: t("discover.markCompleted"),
           icon: <CheckCircle2 className="h-3.5 w-3.5" />,
-          onSelect: () => {
-            void apiClient
-              .updateLibraryEntry(entry.id, { status: "completed", inWatchlist: false })
-              .then(() => loadHome(true))
-              .then(() => notify(t("home.titleMarkedCompletedToast", { title }), "success"))
-              .catch(() => {});
-          },
+          disabled: entry.status === "completed",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "completed", inWatchlist: false },
+              t("home.titleMarkedCompletedToast", { title }),
+            ),
+        },
+        {
+          id: "paused",
+          label: t("library.markOnHold"),
+          icon: <PauseCircle className="h-3.5 w-3.5" />,
+          disabled: entry.status === "paused",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "paused" },
+              t("library.statusUpdatedToast", {
+                title,
+                status: t(LIBRARY_STATUS_I18N_KEY.paused),
+              }),
+            ),
+        },
+        {
+          id: "planned",
+          label: t("library.markPlanned"),
+          icon: <Clock className="h-3.5 w-3.5" />,
+          disabled: entry.status === "planned",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "planned" },
+              t("library.statusUpdatedToast", {
+                title,
+                status: t(LIBRARY_STATUS_I18N_KEY.planned),
+              }),
+            ),
+        },
+        {
+          id: "dropped",
+          label: t("library.markDropped"),
+          icon: <Ban className="h-3.5 w-3.5" />,
+          disabled: entry.status === "dropped",
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { status: "dropped", inWatchlist: false },
+              t("library.markedDroppedToast"),
+            ),
+        },
+        {
+          id: "toggle-watchlist",
+          label: entry.inWatchlist ? t("library.removeFromWatchlist") : t("detail.addToWatchlist"),
+          icon: <Bookmark className="h-3.5 w-3.5" />,
+          separatorBefore: true,
+          onSelect: () =>
+            handleOptimisticCardPatch(
+              entry,
+              { inWatchlist: !entry.inWatchlist },
+              entry.inWatchlist
+                ? t("library.removedFromWatchlistToast")
+                : t("library.addedToWatchlistToast"),
+            ),
         },
       );
     }
@@ -458,6 +633,7 @@ export function OverviewPage() {
       id: "copy-link",
       label: t("common.copyLink"),
       icon: <Copy className="h-3.5 w-3.5" />,
+      separatorBefore: true,
       onSelect: () => {
         const fullUrl = `${window.location.origin}${href}`;
         void navigator.clipboard?.writeText(fullUrl);
@@ -799,6 +975,7 @@ export function OverviewPage() {
                               <Button
                                 variant="primary"
                                 size="sm"
+                                className="w-full sm:w-auto"
                                 disabled={loggingNextUpId === item.nextEpisode.id}
                                 onClick={() => void handleQuickLogNextEpisode(item)}
                               >
@@ -917,7 +1094,13 @@ export function OverviewPage() {
                         <ContextMenu
                           key={entry.id}
                           title={cardTitle}
-                          items={buildCardContextActions(cardHref, cardTitle, entry)}
+                          items={buildCardContextActions(
+                            cardHref,
+                            cardTitle,
+                            entry,
+                            undefined,
+                            nextUpMatch ?? null,
+                          )}
                         >
                           <MediaCard
                             to={cardHref}
@@ -1104,54 +1287,68 @@ export function OverviewPage() {
                 <div className="space-y-2.5">
                   {recentWatches.map((entry) => {
                     const { source, cleanNotes } = extractActivitySource(entry);
+                    const watchHref = mediaDetailPath(
+                      entry.mediaItemId,
+                      entry.mediaItem?.mediaType,
+                    );
+                    const watchTitle = entry.mediaItem?.title ?? t("home.untitled");
                     return (
-                      <Link
+                      <ContextMenu
                         key={entry.id}
-                        to={mediaDetailPath(entry.mediaItemId, entry.mediaItem?.mediaType)}
-                        className="group flex items-center gap-3 rounded-xl border border-ink/[0.07] bg-surface p-2.5 transition-[border-color,background-color] duration-150 hover:border-accent/35 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        title={watchTitle}
+                        cancelLabel={t("common.cancel")}
+                        items={buildCardContextActions(watchHref, watchTitle, null, {
+                          mediaItemId: entry.mediaItemId,
+                          mediaType: entry.mediaItem?.mediaType === "tv_show" ? "tv_show" : "movie",
+                        })}
                       >
-                        <div className="w-10 shrink-0">
-                          <MediaPoster
-                            src={entry.mediaItem?.posterUrl}
-                            alt={entry.mediaItem?.title ?? t("home.untitled")}
-                            mediaType={normalizeDisplayMediaType(entry.mediaItem?.mediaType)}
-                            size="compact"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <h3 className="truncate text-sm font-medium text-ink group-hover:text-accent-hover">
-                              {entry.mediaItem?.title ?? t("home.untitled")}
-                            </h3>
-                            {entry.episode && (
-                              <Badge variant="info">
-                                {formatEpisodeCode(
-                                  entry.episode.seasonNumber,
-                                  entry.episode.episodeNumber,
-                                )}
-                              </Badge>
-                            )}
-                            {source && (
-                              <Badge variant="neutral">
-                                <MonitorPlay className="h-2.5 w-2.5" />
-                                {source}
-                              </Badge>
-                            )}
-                            {entry.isRewatch && (
-                              <Badge variant="accent">
-                                <Repeat className="h-2.5 w-2.5" />
-                                {t("history.rewatch")}
-                              </Badge>
+                        <Link
+                          to={watchHref}
+                          className="group flex items-center gap-3 rounded-xl border border-ink/[0.07] bg-surface p-2.5 transition-[border-color,background-color] duration-150 hover:border-accent/35 hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <div className="w-10 shrink-0">
+                            <MediaPoster
+                              src={entry.mediaItem?.posterUrl}
+                              alt={watchTitle}
+                              mediaType={normalizeDisplayMediaType(entry.mediaItem?.mediaType)}
+                              size="compact"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3 className="truncate text-sm font-medium text-ink group-hover:text-accent-hover">
+                                {watchTitle}
+                              </h3>
+                              {entry.episode && (
+                                <Badge variant="info">
+                                  {formatEpisodeCode(
+                                    entry.episode.seasonNumber,
+                                    entry.episode.episodeNumber,
+                                  )}
+                                </Badge>
+                              )}
+                              {source && (
+                                <Badge variant="neutral">
+                                  <MonitorPlay className="h-2.5 w-2.5" />
+                                  {source}
+                                </Badge>
+                              )}
+                              {entry.isRewatch && (
+                                <Badge variant="accent">
+                                  <Repeat className="h-2.5 w-2.5" />
+                                  {t("history.rewatch")}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-ink-secondary tabular-nums">
+                              {formatDisplayDateTime(entry.watchedAt, entry.watchedTimeKnown)}
+                            </p>
+                            {cleanNotes && (
+                              <p className="truncate text-xs text-ink-muted">{cleanNotes}</p>
                             )}
                           </div>
-                          <p className="text-[11px] text-ink-secondary tabular-nums">
-                            {formatDisplayDateTime(entry.watchedAt, entry.watchedTimeKnown)}
-                          </p>
-                          {cleanNotes && (
-                            <p className="truncate text-xs text-ink-muted">{cleanNotes}</p>
-                          )}
-                        </div>
-                      </Link>
+                        </Link>
+                      </ContextMenu>
                     );
                   })}
                 </div>

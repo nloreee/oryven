@@ -497,12 +497,30 @@ export function TvShowDetailPage() {
   };
 
   const handleInlineRatingSave = async (nextRating: number | null) => {
-    setSavingLibrary(true);
     setError(null);
+    const prevDetail = detail;
+    const prevRating = ratingValue;
+
+    setRatingValue(nextRating);
+    if (prevDetail?.libraryEntry) {
+      setDetail({
+        ...prevDetail,
+        libraryEntry: {
+          ...prevDetail.libraryEntry,
+          rating: nextRating,
+        },
+      });
+    } else {
+      setSavingLibrary(true);
+    }
+
     try {
       const targetId = await ensureImportedLocalId();
-      if (detail?.libraryEntry) {
-        await apiClient.updateLibraryEntry(detail.libraryEntry.id, { rating: nextRating });
+      if (prevDetail?.libraryEntry) {
+        const updated = await apiClient.updateLibraryEntry(prevDetail.libraryEntry.id, {
+          rating: nextRating,
+        });
+        setDetail((curr) => (curr ? { ...curr, libraryEntry: updated } : curr));
       } else {
         await apiClient.addLibraryEntry({
           mediaItemId: targetId,
@@ -510,10 +528,10 @@ export function TvShowDetailPage() {
           inWatchlist,
           rating: nextRating,
         });
+        const refreshed = await apiClient.getTvShowDetails(targetId);
+        setDetail(refreshed);
+        syncFormFromDetail(refreshed);
       }
-      const refreshed = await apiClient.getTvShowDetails(targetId);
-      setDetail(refreshed);
-      syncFormFromDetail(refreshed);
       notify(
         nextRating !== null
           ? t("detail.ratingSavedToast", { rating: nextRating })
@@ -525,6 +543,8 @@ export function TvShowDetailPage() {
         navigate(`/tv/${targetId}`, { replace: true });
       }
     } catch (err) {
+      setRatingValue(prevRating);
+      setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;
@@ -573,26 +593,41 @@ export function TvShowDetailPage() {
   };
 
   const handleQuickWatchlist = async () => {
-    setSavingLibrary(true);
     setError(null);
+    const prevDetail = detail;
+    const prevWatchlist = inWatchlist;
+    const nextWatchlist = !inWatchlist;
+
+    setInWatchlist(nextWatchlist);
+    if (prevDetail?.libraryEntry) {
+      setDetail({
+        ...prevDetail,
+        libraryEntry: {
+          ...prevDetail.libraryEntry,
+          inWatchlist: nextWatchlist,
+        },
+      });
+    } else {
+      setSavingLibrary(true);
+    }
+
     try {
       const targetId = await ensureImportedLocalId();
-      const nextWatchlist = !inWatchlist;
-      if (detail?.libraryEntry) {
-        await apiClient.updateLibraryEntry(detail.libraryEntry.id, {
+      if (prevDetail?.libraryEntry) {
+        const updated = await apiClient.updateLibraryEntry(prevDetail.libraryEntry.id, {
           inWatchlist: nextWatchlist,
         });
+        setDetail((curr) => (curr ? { ...curr, libraryEntry: updated } : curr));
       } else {
         await apiClient.addLibraryEntry({
           mediaItemId: targetId,
           status: "planned",
           inWatchlist: nextWatchlist,
         });
+        const refreshed = await apiClient.getTvShowDetails(targetId);
+        setDetail(refreshed);
+        syncFormFromDetail(refreshed);
       }
-
-      const refreshed = await apiClient.getTvShowDetails(targetId);
-      setDetail(refreshed);
-      syncFormFromDetail(refreshed);
       const msg = nextWatchlist
         ? t("detail.addedToWatchlistToast")
         : t("detail.removedFromWatchlistToast");
@@ -602,6 +637,8 @@ export function TvShowDetailPage() {
         navigate(`/tv/${targetId}`, { replace: true });
       }
     } catch (err) {
+      setInWatchlist(prevWatchlist);
+      setDetail(prevDetail);
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;
@@ -639,34 +676,115 @@ export function TvShowDetailPage() {
 
   const handleLogEpisode = async (episode: TvEpisode) => {
     if (!detail) return;
+    const prevDetail = detail;
+    const prevSeasonCache = seasonCache;
+    const isRewatch = episode.watchCount > 0;
+    const nowIso = new Date().toISOString();
+    const epCode = formatEpisodeCode(episode.seasonNumber, episode.episodeNumber);
+
     setLoggingEpisodeId(episode.id);
     setSeasonError(null);
+
+    // Optimistically update season episodes & show progress so the next episode advances immediately
+    const cachedSeason = seasonCache[episode.seasonNumber];
+    if (cachedSeason) {
+      const nextEpisodes = cachedSeason.episodes.map((ep) =>
+        ep.id === episode.id
+          ? {
+              ...ep,
+              watchCount: ep.watchCount + 1,
+              lastWatchedAt: nowIso,
+              playbackProgress: null,
+            }
+          : ep,
+      );
+      const nextSeasonWatched = isRewatch
+        ? cachedSeason.season.watchedEpisodes
+        : Math.min(cachedSeason.episodes.length, cachedSeason.season.watchedEpisodes + 1);
+      setSeasonCache((prev) => ({
+        ...prev,
+        [episode.seasonNumber]: {
+          ...cachedSeason,
+          season: {
+            ...cachedSeason.season,
+            watchedEpisodes: nextSeasonWatched,
+          },
+          episodes: nextEpisodes,
+        },
+      }));
+
+      if (!isRewatch && episode.seasonNumber > 0) {
+        const nextWatchedTotal = Math.min(
+          detail.progress.totalRegularEpisodes,
+          detail.progress.watchedRegularEpisodes + 1,
+        );
+        const nextPct =
+          detail.progress.totalRegularEpisodes > 0
+            ? Math.round((nextWatchedTotal / detail.progress.totalRegularEpisodes) * 100)
+            : detail.progress.completionPercentage;
+        const epIdx = nextEpisodes.findIndex((ep) => ep.id === episode.id);
+        const upcomingInSeason = nextEpisodes
+          .slice(epIdx + 1)
+          .find((ep) => ep.watchCount === 0 && !ep.ignored);
+        setDetail({
+          ...detail,
+          seasons: detail.seasons.map((s) =>
+            s.seasonNumber === episode.seasonNumber
+              ? { ...s, watchedEpisodes: nextSeasonWatched }
+              : s,
+          ),
+          progress: {
+            ...detail.progress,
+            watchedRegularEpisodes: nextWatchedTotal,
+            completionPercentage: nextPct,
+            ...(upcomingInSeason
+              ? {
+                  nextEpisode: {
+                    id: upcomingInSeason.id,
+                    seasonNumber: upcomingInSeason.seasonNumber,
+                    episodeNumber: upcomingInSeason.episodeNumber,
+                    name: upcomingInSeason.name,
+                    airDate: upcomingInSeason.airDate,
+                    stillUrl: upcomingInSeason.stillUrl ?? null,
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+    }
+
     try {
-      const isRewatch = episode.watchCount > 0;
       await apiClient.logActivity({
         mediaItemId: detail.item.id,
         tvEpisodeId: episode.id,
         isRewatch,
       });
 
-      const [refreshedShow, refreshedSeason] = await Promise.all([
-        apiClient.getTvShowDetails(detail.item.id),
-        apiClient.getTvSeasonDetails(detail.item.id, episode.seasonNumber),
-      ]);
-      setDetail(refreshedShow);
-      syncFormFromDetail(refreshedShow);
-      setSeasonCache((prev) => ({
-        ...prev,
-        [episode.seasonNumber]: refreshedSeason,
-      }));
       notify(
-        `${isRewatch ? "Rewatch logged" : "Marked watched"}: ${formatEpisodeCode(
-          episode.seasonNumber,
-          episode.episodeNumber,
-        )}`,
+        isRewatch
+          ? t("detail.rewatchEpisodeToast", { code: epCode })
+          : t("detail.markedWatchedEpisodeToast", { code: epCode }),
         "success",
       );
+
+      // Reconcile silently with authoritative server progress & cross-season nextEpisode
+      void Promise.all([
+        apiClient.getTvShowDetails(detail.item.id),
+        apiClient.getTvSeasonDetails(detail.item.id, episode.seasonNumber),
+      ])
+        .then(([refreshedShow, refreshedSeason]) => {
+          setDetail(refreshedShow);
+          syncFormFromDetail(refreshedShow);
+          setSeasonCache((prev) => ({
+            ...prev,
+            [episode.seasonNumber]: refreshedSeason,
+          }));
+        })
+        .catch(() => {});
     } catch (err) {
+      setDetail(prevDetail);
+      setSeasonCache(prevSeasonCache);
       if (err instanceof OryvenApiError && err.status === 401) {
         markSessionExpired();
         return;
