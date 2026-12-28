@@ -41,14 +41,14 @@
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/Xa8FJmW3Kbo" title="Watch the Oryven showcase trailer on YouTube">
+  <a href="https://youtu.be/keE1VD0-3TY" title="Watch the Oryven showcase trailer on YouTube">
     <img src="docs/assets/showcase/oryven-showcase-poster.png" alt="Oryven showcase trailer — Self-host now. Docker-ready. Your data stays yours." width="100%" />
   </a>
 </p>
 
 <p align="center">
   <sub>
-    <a href="https://youtu.be/Xa8FJmW3Kbo"><strong>Watch the showcase trailer on YouTube</strong></a>
+    <a href="https://youtu.be/keE1VD0-3TY"><strong>Watch the showcase trailer on YouTube</strong></a>
     &nbsp;&middot;&nbsp;
     <strong>Interactive Sandbox:</strong> <a href="https://demo.oryven.dpdns.org/">demo.oryven.dpdns.org</a> (pre-signed-in demo account, resets periodically)
   </sub>
