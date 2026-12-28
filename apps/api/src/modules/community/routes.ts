@@ -132,7 +132,7 @@ async function isCommunityTargetVisible(
         .limit(1);
       return row ?? null;
     });
-    if (!collection || !collection.ownerActive) {
+    if (!collection?.ownerActive) {
       return false;
     }
     if (collection.userId === viewerId) {

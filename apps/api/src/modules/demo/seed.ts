@@ -93,7 +93,8 @@ async function upsertGenre(tx: OryvenTransaction, slug: string, name: string): P
     .from(mediaGenres)
     .where(eq(mediaGenres.slug, slug))
     .limit(1);
-  return retry[0]!.id;
+  if (!retry[0]) throw new Error(`Failed to upsert genre ${slug}`);
+  return retry[0].id;
 }
 
 async function upsertMovieFromSnapshot(
@@ -143,7 +144,8 @@ async function upsertMovieFromSnapshot(
         backdropUrl: movie.backdropUrl,
       })
       .returning({ id: mediaItems.id });
-    mediaItemId = inserted!.id;
+    if (!inserted) throw new Error("Failed to insert media item");
+    mediaItemId = inserted.id;
 
     await tx
       .insert(mediaExternalIds)
@@ -229,7 +231,8 @@ async function upsertTvShowFromSnapshot(
         backdropUrl: show.backdropUrl,
       })
       .returning({ id: mediaItems.id });
-    mediaItemId = inserted!.id;
+    if (!inserted) throw new Error("Failed to insert media item");
+    mediaItemId = inserted.id;
 
     await tx
       .insert(mediaExternalIds)
@@ -321,7 +324,8 @@ async function upsertTvShowFromSnapshot(
           episodeCount: season.episodeCount,
         })
         .returning({ id: tvSeasons.id });
-      seasonId = insertedSeason!.id;
+      if (!insertedSeason) throw new Error(`Failed to insert season ${season.seasonNumber}`);
+      seasonId = insertedSeason.id;
     }
 
     const rawEpisodes =
@@ -330,7 +334,8 @@ async function upsertTvShowFromSnapshot(
 
     const epIds: string[] = [];
     for (let i = 0; i < rawEpisodes.length; i++) {
-      const ep = rawEpisodes[i]!;
+      const ep = rawEpisodes[i];
+      if (!ep) continue;
       const epAirDate = isUpcomingSeason
         ? daysFromNowDateString((options?.upcomingStartOffsetDays ?? 3) + i * 7)
         : ep.airDate;
@@ -371,7 +376,10 @@ async function upsertTvShowFromSnapshot(
             stillUrl: ep.stillUrl,
           })
           .returning({ id: tvEpisodes.id });
-        epIds.push(insertedEp!.id);
+        if (!insertedEp) {
+          throw new Error(`Failed to insert episode S${ep.seasonNumber}E${ep.episodeNumber}`);
+        }
+        epIds.push(insertedEp.id);
       }
     }
     episodeIdsBySeason.set(season.seasonNumber, epIds);
@@ -425,7 +433,8 @@ async function upsertAnimeFromSnapshot(
         backdropUrl: anime.backdropUrl,
       })
       .returning({ id: mediaItems.id });
-    mediaItemId = inserted!.id;
+    if (!inserted) throw new Error("Failed to insert media item");
+    mediaItemId = inserted.id;
 
     await tx
       .insert(mediaExternalIds)
@@ -484,7 +493,8 @@ async function upsertAnimeFromSnapshot(
         episodeCount: Math.min(anime.episodes ?? 12, 12),
       })
       .returning({ id: tvSeasons.id });
-    seasonId = insertedSeason!.id;
+    if (!insertedSeason) throw new Error(`Failed to insert anime season for ${anime.anilistId}`);
+    seasonId = insertedSeason.id;
   }
 
   const epIds: string[] = [];
@@ -518,7 +528,9 @@ async function upsertAnimeFromSnapshot(
           stillUrl: anime.backdropUrl,
         })
         .returning({ id: tvEpisodes.id });
-      epIds.push(insertedEp!.id);
+      if (!insertedEp)
+        throw new Error(`Failed to insert anime episode ${ep} for ${anime.anilistId}`);
+      epIds.push(insertedEp.id);
     }
   }
 
@@ -570,7 +582,8 @@ async function upsertSeedUser(
         locale: "en",
       })
       .returning({ id: users.id });
-    userId = inserted!.id;
+    if (!inserted) throw new Error(`Failed to insert seed user ${spec.username}`);
+    userId = inserted.id;
   }
 
   const vis = spec.isPublicNpc ? "community" : "private";
@@ -776,10 +789,12 @@ export async function seedDemoData(
 
       if (opts?.episodeIdsToWatch && opts.episodeIdsToWatch.length > 0) {
         for (let i = 0; i < opts.episodeIdsToWatch.length; i++) {
+          const tvEpisodeId = opts.episodeIdsToWatch[i];
+          if (!tvEpisodeId) continue;
           await tx.insert(mediaActivity).values({
             userId: uid,
             mediaItemId,
-            tvEpisodeId: opts.episodeIdsToWatch[i]!,
+            tvEpisodeId,
             watchedAt: daysAgoDate(Math.max(1, (opts.watchedDaysAgo ?? 10) - i)),
             watchedTimeKnown: true,
             isRewatch: false,
@@ -803,10 +818,11 @@ export async function seedDemoData(
     await addEntry(marcoId, m("335984"), "completed", { rating: "9.0", watchedDaysAgo: 6 });
     await addEntry(marcoId, m("157336"), "completed", { rating: "9.5", watchedDaysAgo: 12 });
     await addEntry(marcoId, m("329865"), "completed", { rating: "8.5", watchedDaysAgo: 18 });
-    if (m("693134")) {
+    const dune2Id = m("693134");
+    if (dune2Id) {
       await tx.insert(reviews).values({
         userId: marcoId,
-        mediaItemId: m("693134")!,
+        mediaItemId: dune2Id,
         rating: "9.5",
         body: "Monolithic sound design and scale. Denis Villeneuve turns Arrakis into an unforgettable theatrical experience.",
         containsSpoilers: false,
@@ -978,11 +994,11 @@ export async function seedDemoData(
       const sciFiIds = [m("693134"), m("157336"), m("335984"), sev?.mediaItemId].filter(
         (id): id is string => Boolean(id),
       );
-      for (let i = 0; i < sciFiIds.length; i++) {
+      for (const [i, mediaItemId] of sciFiIds.entries()) {
         await tx.insert(collectionItems).values({
           collectionId: colSciFi.id,
           userId: tplAlexId,
-          mediaItemId: sciFiIds[i]!,
+          mediaItemId,
           position: i,
         });
       }
@@ -1001,11 +1017,11 @@ export async function seedDemoData(
       const weekendIds = [m("792307"), m("244786"), bear?.mediaItemId].filter((id): id is string =>
         Boolean(id),
       );
-      for (let i = 0; i < weekendIds.length; i++) {
+      for (const [i, mediaItemId] of weekendIds.entries()) {
         await tx.insert(collectionItems).values({
           collectionId: colWeekend.id,
           userId: tplAlexId,
-          mediaItemId: weekendIds[i]!,
+          mediaItemId,
           position: i,
         });
       }
@@ -1025,10 +1041,11 @@ export async function seedDemoData(
         note: "Season 2 premiere night",
       });
     }
-    if (m("1368166")) {
+    const duneMessiahId = m("1368166");
+    if (duneMessiahId) {
       await tx.insert(mediaReminders).values({
         userId: tplAlexId,
-        mediaItemId: m("1368166")!,
+        mediaItemId: duneMessiahId,
         scope: "media",
         remindAt: new Date(Date.now() + 14 * 86_400_000),
         offsetDays: 0,
@@ -1091,11 +1108,11 @@ export async function seedDemoData(
       const ids = [frieren?.mediaItemId, vinland?.mediaItemId, m("129"), m("372058")].filter(
         (id): id is string => Boolean(id),
       );
-      for (let i = 0; i < ids.length; i++) {
+      for (const [i, mediaItemId] of ids.entries()) {
         await tx.insert(collectionItems).values({
           collectionId: mayaCol.id,
           userId: tplMayaId,
-          mediaItemId: ids[i]!,
+          mediaItemId,
           position: i,
         });
       }
@@ -1282,7 +1299,10 @@ export async function createEphemeralDemoVisitor(
       })
       .returning();
 
-    const guestId = createdUser!.id;
+    if (!createdUser) {
+      throw new Error(`Failed to create ephemeral demo user ${guestUsername}`);
+    }
+    const guestId = createdUser.id;
 
     // Strictly private privacy settings so ephemeral visitors never appear in other visitors' feeds
     await tx.insert(userPrivacySettings).values({
@@ -1419,16 +1439,20 @@ export async function createEphemeralDemoVisitor(
       })
       .returning();
 
+    if (!createdSession) {
+      throw new Error(`Failed to create ephemeral demo session for ${guestUsername}`);
+    }
+
     return {
       rawToken,
       user: createdUser as AuthenticatedUser,
       session: {
-        id: createdSession!.id,
-        userAgent: createdSession!.userAgent,
-        ipAddress: createdSession!.ipAddress,
-        lastSeenAt: createdSession!.lastSeenAt,
-        expiresAt: createdSession!.expiresAt,
-        createdAt: createdSession!.createdAt,
+        id: createdSession.id,
+        userAgent: createdSession.userAgent,
+        ipAddress: createdSession.ipAddress,
+        lastSeenAt: createdSession.lastSeenAt,
+        expiresAt: createdSession.expiresAt,
+        createdAt: createdSession.createdAt,
       },
     };
   });

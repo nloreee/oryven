@@ -714,7 +714,7 @@ export class TmdbProviderAdapter implements TmdbAdapterClient {
           ? rawItem.release_date?.trim() || null
           : rawItem.first_air_date?.trim() || null;
 
-        if (query.year && (!releaseDate || !releaseDate.startsWith(String(query.year)))) {
+        if (query.year && !releaseDate?.startsWith(String(query.year))) {
           continue;
         }
 

@@ -213,8 +213,9 @@ function SafeReleaseNotes({ markdown }: { markdown: string }) {
 
       const firstLine = (quoteLines[0] ?? "").trim();
       const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i.exec(firstLine);
-      if (alertMatch) {
-        const kind = alertMatch[1]!.toUpperCase() as CalloutKind;
+      const alertKindRaw = alertMatch?.[1];
+      if (alertKindRaw) {
+        const kind = alertKindRaw.toUpperCase() as CalloutKind;
         const style = CALLOUT_STYLES[kind];
         const innerMarkdown = quoteLines.slice(1).join("\n");
         blocks.push(
