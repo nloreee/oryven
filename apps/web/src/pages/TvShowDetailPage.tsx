@@ -89,18 +89,13 @@ import {
   removeLibraryEntryOptimistic,
   upsertLibraryEntry,
 } from "../lib/mediaStore.ts";
+import { pickDefaultSeason, pickSeasonSpotlightEpisode } from "../lib/tvSeasonSelection.ts";
 import {
   batchAffectsMediaItem,
   isTextInputFocused,
   type RealtimeBatch,
   useRealtimeRefresh,
 } from "../realtime/RealtimeContext.tsx";
-
-function pickDefaultSeason(seasons: TvShowDetailResponse["seasons"]): number | null {
-  const firstRegular = seasons.find((season) => season.seasonNumber > 0);
-  if (firstRegular) return firstRegular.seasonNumber;
-  return seasons[0]?.seasonNumber ?? null;
-}
 
 export function TvShowDetailPage() {
   const { mediaItemId, tmdbId } = useParams<{ mediaItemId?: string; tmdbId?: string }>();
@@ -196,7 +191,7 @@ export function TvShowDetailPage() {
             syncFormFromDetail(loaded);
           }
           if (!silent) {
-            setSelectedSeasonNumber(pickDefaultSeason(loaded.seasons));
+            setSelectedSeasonNumber(pickDefaultSeason(loaded));
           }
         } else if (tmdbId) {
           const previewData = await apiClient.getTmdbTvShowPreview(tmdbId);
@@ -205,7 +200,7 @@ export function TvShowDetailPage() {
             setDetail(loaded);
             setPreview(null);
             syncFormFromDetail(loaded);
-            setSelectedSeasonNumber(pickDefaultSeason(loaded.seasons));
+            setSelectedSeasonNumber(pickDefaultSeason(loaded));
           } else {
             setPreview(previewData);
             setDetail(null);
@@ -375,7 +370,7 @@ export function TvShowDetailPage() {
     setDetail(imported);
     setPreview(null);
     syncFormFromDetail(imported);
-    setSelectedSeasonNumber((prev) => prev ?? pickDefaultSeason(imported.seasons));
+    setSelectedSeasonNumber((prev) => prev ?? pickDefaultSeason(imported));
     return imported.item.id;
   };
 
@@ -388,7 +383,7 @@ export function TvShowDetailPage() {
       setDetail(imported);
       setPreview(null);
       syncFormFromDetail(imported);
-      setSelectedSeasonNumber(pickDefaultSeason(imported.seasons));
+      setSelectedSeasonNumber(pickDefaultSeason(imported));
       notify(t("detail.seriesImportedToast"), "success");
       skipNextLoadForIdRef.current = imported.item.id;
       navigate(`/tv/${imported.item.id}`, { replace: true });
@@ -1663,21 +1658,10 @@ export function TvShowDetailPage() {
                       </CardHeader>
 
                       <CardContent className="space-y-4">
-                        {/* NEXT UP Spotlight Card for partially watched season */}
+                        {/* NEXT UP Spotlight Card for partially watched or next-up season */}
                         {(() => {
-                          if (activeSeason.season.ignored) return null;
-                          let lastWatchedIdx = -1;
-                          for (let i = activeSeason.episodes.length - 1; i >= 0; i -= 1) {
-                            if ((activeSeason.episodes[i]?.watchCount ?? 0) > 0) {
-                              lastWatchedIdx = i;
-                              break;
-                            }
-                          }
-                          const nextUnwatched = activeSeason.episodes
-                            .slice(lastWatchedIdx + 1)
-                            .find((ep) => ep.watchCount === 0 && !ep.ignored);
-                          if (!nextUnwatched || activeSeason.season.watchedEpisodes === 0)
-                            return null;
+                          const nextUnwatched = pickSeasonSpotlightEpisode(activeSeason, detail);
+                          if (!nextUnwatched) return null;
                           const nextCode = formatEpisodeCode(
                             nextUnwatched.seasonNumber,
                             nextUnwatched.episodeNumber,
