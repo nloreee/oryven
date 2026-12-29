@@ -108,3 +108,13 @@ export function pickSeasonSpotlightEpisode(
 
   return activeSeason.season.seasonNumber === pickDefaultSeason(detail) ? nextUnwatched : null;
 }
+
+export function getSeasonListEpisodes(
+  episodes: readonly TvEpisode[],
+  spotlightEpisode: TvEpisode | null,
+): TvEpisode[] {
+  if (spotlightEpisode && episodes[0]?.id === spotlightEpisode.id) {
+    return episodes.slice(1);
+  }
+  return [...episodes];
+}

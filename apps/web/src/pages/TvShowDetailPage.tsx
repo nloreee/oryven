@@ -89,7 +89,11 @@ import {
   removeLibraryEntryOptimistic,
   upsertLibraryEntry,
 } from "../lib/mediaStore.ts";
-import { pickDefaultSeason, pickSeasonSpotlightEpisode } from "../lib/tvSeasonSelection.ts";
+import {
+  getSeasonListEpisodes,
+  pickDefaultSeason,
+  pickSeasonSpotlightEpisode,
+} from "../lib/tvSeasonSelection.ts";
 import {
   batchAffectsMediaItem,
   isTextInputFocused,
@@ -1658,335 +1662,376 @@ export function TvShowDetailPage() {
                       </CardHeader>
 
                       <CardContent className="space-y-4">
-                        {/* NEXT UP Spotlight Card for partially watched or next-up season */}
                         {(() => {
-                          const nextUnwatched = pickSeasonSpotlightEpisode(activeSeason, detail);
-                          if (!nextUnwatched) return null;
-                          const nextCode = formatEpisodeCode(
-                            nextUnwatched.seasonNumber,
-                            nextUnwatched.episodeNumber,
+                          const spotlightEpisode = pickSeasonSpotlightEpisode(activeSeason, detail);
+                          const listEpisodes = getSeasonListEpisodes(
+                            activeSeason.episodes,
+                            spotlightEpisode,
                           );
+                          const nextCode = spotlightEpisode
+                            ? formatEpisodeCode(
+                                spotlightEpisode.seasonNumber,
+                                spotlightEpisode.episodeNumber,
+                              )
+                            : null;
                           return (
-                            <div className="flex flex-col justify-between gap-4 rounded-xl border border-accent/40 bg-accent/10 p-4 sm:flex-row sm:items-center">
-                              <div className="flex items-start gap-3.5">
-                                {nextUnwatched.stillUrl && (
-                                  <img
-                                    src={nextUnwatched.stillUrl}
-                                    alt={t("detail.episodeStillAlt", { name: nextUnwatched.name })}
-                                    loading="lazy"
-                                    className="hidden h-20 w-36 shrink-0 rounded-lg border border-ink/[0.1] object-cover sm:block"
-                                  />
-                                )}
-                                <div className="min-w-0 space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Badge variant="accent">
-                                      {t("detail.nextUpBadge", { code: nextCode })}
-                                    </Badge>
-                                    <span className="text-sm font-semibold text-ink">
-                                      {nextUnwatched.name}
-                                    </span>
-                                  </div>
-                                  <div className="text-xs text-ink-secondary tabular-nums">
-                                    {nextUnwatched.airDate
-                                      ? formatDisplayDate(nextUnwatched.airDate)
-                                      : ""}
-                                    {nextUnwatched.runtimeMinutes
-                                      ? ` · ${nextUnwatched.runtimeMinutes}m`
-                                      : ""}
-                                  </div>
-                                  {nextUnwatched.overview && (
-                                    <p className="line-clamp-2 text-xs text-ink-secondary">
-                                      {nextUnwatched.overview}
-                                    </p>
-                                  )}
-                                  {nextUnwatched.playbackProgress &&
-                                    (nextUnwatched.playbackProgress.progressPercent > 0 ||
-                                      nextUnwatched.playbackProgress.positionSeconds > 0) && (
-                                      <div className="max-w-xs space-y-1 pt-1">
-                                        <div className="flex items-center justify-between text-[11px] text-accent-hover tabular-nums">
-                                          <span>
-                                            {t("detail.playbackResumeAt", {
-                                              time: formatPlaybackTimestamp(
-                                                nextUnwatched.playbackProgress.positionSeconds,
-                                              ),
-                                            })}
-                                          </span>
-                                          {nextUnwatched.playbackProgress.progressPercent > 0 && (
-                                            <span>
-                                              {nextUnwatched.playbackProgress.progressPercent}%
-                                            </span>
-                                          )}
-                                        </div>
-                                        {nextUnwatched.playbackProgress.progressPercent > 0 && (
-                                          <ProgressBar
-                                            value={nextUnwatched.playbackProgress.progressPercent}
-                                            label={t("detail.playbackProgressAria", {
-                                              code: nextCode,
-                                            })}
-                                          />
-                                        )}
-                                      </div>
-                                    )}
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  aria-label={t("detail.logEpisodeWithDateAria", {
-                                    code: nextCode,
-                                  })}
-                                  title={t("logModal.logWithDetails")}
-                                  onClick={() => {
-                                    setLogModalEpisodeId(nextUnwatched.id);
-                                    setLogModalOpen(true);
-                                  }}
-                                >
-                                  <Calendar className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  disabled={loggingEpisodeId === nextUnwatched.id}
-                                  onClick={() => void handleLogEpisode(nextUnwatched)}
-                                >
-                                  <Check className="h-3.5 w-3.5" />
-                                  {loggingEpisodeId === nextUnwatched.id
-                                    ? t("common.saving")
-                                    : t("common.markWatched")}
-                                </Button>
-                              </div>
-                            </div>
-                          );
-                        })()}
-
-                        {activeSeason.episodes.length === 0 ? (
-                          <p className="text-sm text-ink-secondary">
-                            {t("detail.noEpisodesOnTmdb")}
-                          </p>
-                        ) : (
-                          <ol className="space-y-2.5">
-                            {activeSeason.episodes.map((episode) => {
-                              const watched = episode.watchCount > 0;
-                              const ignored = Boolean(episode.ignored);
-                              const seasonIgnored = Boolean(activeSeason.season.ignored);
-                              const partial =
-                                !ignored &&
-                                episode.playbackProgress &&
-                                (episode.playbackProgress.progressPercent > 0 ||
-                                  episode.playbackProgress.positionSeconds > 0)
-                                  ? episode.playbackProgress
-                                  : null;
-                              const code = formatEpisodeCode(
-                                episode.seasonNumber,
-                                episode.episodeNumber,
-                              );
-                              return (
-                                <li
-                                  key={episode.id}
-                                  className={cn(
-                                    "flex flex-col justify-between gap-4 rounded-xl border border-ink/[0.08] bg-canvas-subtle p-3.5 transition-colors hover:border-ink/[0.14] sm:flex-row sm:items-center",
-                                    ignored && !watched && "opacity-60",
-                                  )}
-                                >
+                            <>
+                              {/* NEXT UP Spotlight Card for partially watched or next-up season */}
+                              {spotlightEpisode && nextCode && (
+                                <div className="flex flex-col justify-between gap-4 rounded-xl border border-accent/40 bg-accent/10 p-4 sm:flex-row sm:items-center">
                                   <div className="flex items-start gap-3.5">
-                                    {episode.stillUrl && (
-                                      <div className="relative hidden h-16 w-28 shrink-0 overflow-hidden rounded-lg border border-ink/[0.08] sm:block">
-                                        <img
-                                          src={episode.stillUrl}
-                                          alt={t("detail.episodeStillAlt", { name: episode.name })}
-                                          loading="lazy"
-                                          className="h-full w-full object-cover"
-                                        />
-                                        {partial && partial.progressPercent > 0 && (
-                                          <div className="absolute inset-x-0 bottom-0 h-1 bg-canvas/80">
-                                            <div
-                                              className="h-full bg-accent"
-                                              style={{ width: `${partial.progressPercent}%` }}
-                                            />
-                                          </div>
-                                        )}
-                                      </div>
+                                    {spotlightEpisode.stillUrl && (
+                                      <img
+                                        src={spotlightEpisode.stillUrl}
+                                        alt={t("detail.episodeStillAlt", {
+                                          name: spotlightEpisode.name,
+                                        })}
+                                        loading="lazy"
+                                        className="hidden h-20 w-36 shrink-0 rounded-lg border border-ink/[0.1] object-cover sm:block"
+                                      />
                                     )}
                                     <div className="min-w-0 space-y-1">
                                       <div className="flex flex-wrap items-center gap-2">
-                                        <Badge
-                                          variant={
-                                            watched ? "success" : partial ? "accent" : "neutral"
-                                          }
-                                        >
-                                          {code}
+                                        <Badge variant="accent">
+                                          {t("detail.nextUpBadge", { code: nextCode })}
                                         </Badge>
                                         <button
                                           type="button"
-                                          onClick={() => setInspectedEpisode(episode)}
+                                          onClick={() => setInspectedEpisode(spotlightEpisode)}
                                           className="text-left text-sm font-semibold text-ink hover:text-accent-hover"
                                         >
-                                          {episode.name}
+                                          {spotlightEpisode.name}
                                         </button>
-                                        {partial && (
-                                          <Badge variant="accent">
-                                            <Play className="h-2.5 w-2.5" />
-                                            {partial.progressPercent > 0
-                                              ? `${partial.progressPercent}%`
-                                              : formatPlaybackTimestamp(partial.positionSeconds)}
-                                          </Badge>
-                                        )}
-                                        {episode.watchCount > 1 && (
-                                          <Badge variant="accent">
-                                            <Repeat className="h-3 w-3" />
-                                            {episode.watchCount}×
-                                          </Badge>
-                                        )}
-                                        {ignored && (
-                                          <Badge variant="neutral">
-                                            <EyeOff className="h-2.5 w-2.5" />
-                                            {t("detail.episodeIgnoredBadge")}
-                                          </Badge>
-                                        )}
                                       </div>
-                                      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary tabular-nums">
-                                        {episode.airDate && (
-                                          <span>{formatDisplayDate(episode.airDate)}</span>
-                                        )}
-                                        {episode.runtimeMinutes && (
-                                          <span>· {episode.runtimeMinutes}m</span>
-                                        )}
-                                        {watched && episode.lastWatchedAt && (
-                                          <span className="text-ink-muted">
-                                            · {formatDisplayDateTime(episode.lastWatchedAt)}
-                                          </span>
-                                        )}
+                                      <div className="text-xs text-ink-secondary tabular-nums">
+                                        {spotlightEpisode.airDate
+                                          ? formatDisplayDate(spotlightEpisode.airDate)
+                                          : ""}
+                                        {spotlightEpisode.runtimeMinutes
+                                          ? ` · ${spotlightEpisode.runtimeMinutes}m`
+                                          : ""}
                                       </div>
-                                      {partial && partial.progressPercent > 0 && (
-                                        <div className="max-w-[220px] pt-0.5">
-                                          <ProgressBar
-                                            value={partial.progressPercent}
-                                            label={t("detail.playbackProgressAria", { code })}
-                                          />
-                                        </div>
-                                      )}
-                                      {episode.overview && (
-                                        <p className="line-clamp-2 text-xs leading-relaxed text-ink-secondary">
-                                          {episode.overview}
+                                      {spotlightEpisode.overview && (
+                                        <p className="line-clamp-2 text-xs text-ink-secondary">
+                                          {spotlightEpisode.overview}
                                         </p>
                                       )}
+                                      {spotlightEpisode.playbackProgress &&
+                                        (spotlightEpisode.playbackProgress.progressPercent > 0 ||
+                                          spotlightEpisode.playbackProgress.positionSeconds >
+                                            0) && (
+                                          <div className="max-w-xs space-y-1 pt-1">
+                                            <div className="flex items-center justify-between text-[11px] text-accent-hover tabular-nums">
+                                              <span>
+                                                {t("detail.playbackResumeAt", {
+                                                  time: formatPlaybackTimestamp(
+                                                    spotlightEpisode.playbackProgress
+                                                      .positionSeconds,
+                                                  ),
+                                                })}
+                                              </span>
+                                              {spotlightEpisode.playbackProgress.progressPercent >
+                                                0 && (
+                                                <span>
+                                                  {
+                                                    spotlightEpisode.playbackProgress
+                                                      .progressPercent
+                                                  }
+                                                  %
+                                                </span>
+                                              )}
+                                            </div>
+                                            {spotlightEpisode.playbackProgress.progressPercent >
+                                              0 && (
+                                              <ProgressBar
+                                                value={
+                                                  spotlightEpisode.playbackProgress.progressPercent
+                                                }
+                                                label={t("detail.playbackProgressAria", {
+                                                  code: nextCode,
+                                                })}
+                                              />
+                                            )}
+                                          </div>
+                                        )}
                                     </div>
                                   </div>
-
                                   <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
                                     <Button
-                                      variant="ghost"
+                                      variant="secondary"
                                       size="sm"
-                                      disabled={ignoringEpisodeId === episode.id || seasonIgnored}
-                                      aria-label={
-                                        ignored
-                                          ? `${t("detail.unignoreEpisodeAria")} ${code}`
-                                          : `${t("detail.ignoreEpisodeAria")} ${code}`
-                                      }
-                                      title={
-                                        seasonIgnored
-                                          ? t("detail.episodeIgnoredBySeasonHint")
-                                          : ignored
-                                            ? t("detail.unignoreEpisodeAria")
-                                            : t("detail.ignoreEpisodeAria")
-                                      }
-                                      onClick={() =>
-                                        void handleToggleEpisodeIgnored(episode, !ignored)
-                                      }
-                                    >
-                                      {ignored ? (
-                                        <Eye className="h-3.5 w-3.5" />
-                                      ) : (
-                                        <EyeOff className="h-3.5 w-3.5" />
-                                      )}
-                                    </Button>
-                                    {(() => {
-                                      const epHasReminder = hasEpisodeReminder(
-                                        resolvedMediaItemId,
-                                        episode.id,
-                                      );
-                                      return (
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          className={
-                                            epHasReminder
-                                              ? "bg-accent/15 text-accent-hover hover:bg-accent/25"
-                                              : undefined
-                                          }
-                                          aria-label={
-                                            epHasReminder
-                                              ? t("reminders.editEpisodeReminderAria", { code })
-                                              : t("reminders.setEpisodeReminderAria", { code })
-                                          }
-                                          title={
-                                            epHasReminder
-                                              ? t("reminders.activeReminderBtn")
-                                              : t("reminders.setReminderBtn")
-                                          }
-                                          onClick={() =>
-                                            setReminderModalState({
-                                              open: true,
-                                              scope: "episode",
-                                              seasonNumber: episode.seasonNumber,
-                                              episode: {
-                                                id: episode.id,
-                                                seasonNumber: episode.seasonNumber,
-                                                episodeNumber: episode.episodeNumber,
-                                                name: episode.name,
-                                                airDate: episode.airDate,
-                                              },
-                                            })
-                                          }
-                                        >
-                                          {epHasReminder ? (
-                                            <BellRing className="h-3.5 w-3.5 text-accent" />
-                                          ) : (
-                                            <Bell className="h-3.5 w-3.5" />
-                                          )}
-                                        </Button>
-                                      );
-                                    })()}
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      aria-label={t("detail.logEpisodeWithDateAria", { code })}
+                                      aria-label={t("detail.logEpisodeWithDateAria", {
+                                        code: nextCode,
+                                      })}
                                       title={t("logModal.logWithDetails")}
                                       onClick={() => {
-                                        setLogModalEpisodeId(episode.id);
+                                        setLogModalEpisodeId(spotlightEpisode.id);
                                         setLogModalOpen(true);
                                       }}
                                     >
                                       <Calendar className="h-3.5 w-3.5" />
                                     </Button>
                                     <Button
-                                      variant={watched ? "secondary" : "primary"}
                                       size="sm"
-                                      disabled={loggingEpisodeId === episode.id}
-                                      onClick={() => void handleLogEpisode(episode)}
+                                      disabled={loggingEpisodeId === spotlightEpisode.id}
+                                      onClick={() => void handleLogEpisode(spotlightEpisode)}
                                     >
-                                      {watched ? (
-                                        <>
-                                          <Repeat className="h-3.5 w-3.5" />
-                                          {loggingEpisodeId === episode.id
-                                            ? t("detail.logging")
-                                            : t("detail.logRewatch")}
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Check className="h-3.5 w-3.5" />
-                                          {loggingEpisodeId === episode.id
-                                            ? t("common.saving")
-                                            : t("common.markWatched")}
-                                        </>
-                                      )}
+                                      <Check className="h-3.5 w-3.5" />
+                                      {loggingEpisodeId === spotlightEpisode.id
+                                        ? t("common.saving")
+                                        : t("common.markWatched")}
                                     </Button>
                                   </div>
-                                </li>
-                              );
-                            })}
-                          </ol>
-                        )}
+                                </div>
+                              )}
+
+                              {activeSeason.episodes.length === 0 ? (
+                                <p className="text-sm text-ink-secondary">
+                                  {t("detail.noEpisodesOnTmdb")}
+                                </p>
+                              ) : listEpisodes.length > 0 ? (
+                                <ol className="space-y-2.5">
+                                  {listEpisodes.map((episode) => {
+                                    const watched = episode.watchCount > 0;
+                                    const ignored = Boolean(episode.ignored);
+                                    const seasonIgnored = Boolean(activeSeason.season.ignored);
+                                    const partial =
+                                      !ignored &&
+                                      episode.playbackProgress &&
+                                      (episode.playbackProgress.progressPercent > 0 ||
+                                        episode.playbackProgress.positionSeconds > 0)
+                                        ? episode.playbackProgress
+                                        : null;
+                                    const code = formatEpisodeCode(
+                                      episode.seasonNumber,
+                                      episode.episodeNumber,
+                                    );
+                                    return (
+                                      <li
+                                        key={episode.id}
+                                        className={cn(
+                                          "flex flex-col justify-between gap-4 rounded-xl border border-ink/[0.08] bg-canvas-subtle p-3.5 transition-colors hover:border-ink/[0.14] sm:flex-row sm:items-center",
+                                          ignored && !watched && "opacity-60",
+                                        )}
+                                      >
+                                        <div className="flex items-start gap-3.5">
+                                          {episode.stillUrl && (
+                                            <div className="relative hidden h-16 w-28 shrink-0 overflow-hidden rounded-lg border border-ink/[0.08] sm:block">
+                                              <img
+                                                src={episode.stillUrl}
+                                                alt={t("detail.episodeStillAlt", {
+                                                  name: episode.name,
+                                                })}
+                                                loading="lazy"
+                                                className="h-full w-full object-cover"
+                                              />
+                                              {partial && partial.progressPercent > 0 && (
+                                                <div className="absolute inset-x-0 bottom-0 h-1 bg-canvas/80">
+                                                  <div
+                                                    className="h-full bg-accent"
+                                                    style={{ width: `${partial.progressPercent}%` }}
+                                                  />
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
+                                          <div className="min-w-0 space-y-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <Badge
+                                                variant={
+                                                  watched
+                                                    ? "success"
+                                                    : partial
+                                                      ? "accent"
+                                                      : "neutral"
+                                                }
+                                              >
+                                                {code}
+                                              </Badge>
+                                              <button
+                                                type="button"
+                                                onClick={() => setInspectedEpisode(episode)}
+                                                className="text-left text-sm font-semibold text-ink hover:text-accent-hover"
+                                              >
+                                                {episode.name}
+                                              </button>
+                                              {partial && (
+                                                <Badge variant="accent">
+                                                  <Play className="h-2.5 w-2.5" />
+                                                  {partial.progressPercent > 0
+                                                    ? `${partial.progressPercent}%`
+                                                    : formatPlaybackTimestamp(
+                                                        partial.positionSeconds,
+                                                      )}
+                                                </Badge>
+                                              )}
+                                              {episode.watchCount > 1 && (
+                                                <Badge variant="accent">
+                                                  <Repeat className="h-3 w-3" />
+                                                  {episode.watchCount}×
+                                                </Badge>
+                                              )}
+                                              {ignored && (
+                                                <Badge variant="neutral">
+                                                  <EyeOff className="h-2.5 w-2.5" />
+                                                  {t("detail.episodeIgnoredBadge")}
+                                                </Badge>
+                                              )}
+                                            </div>
+                                            <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary tabular-nums">
+                                              {episode.airDate && (
+                                                <span>{formatDisplayDate(episode.airDate)}</span>
+                                              )}
+                                              {episode.runtimeMinutes && (
+                                                <span>· {episode.runtimeMinutes}m</span>
+                                              )}
+                                              {watched && episode.lastWatchedAt && (
+                                                <span className="text-ink-muted">
+                                                  · {formatDisplayDateTime(episode.lastWatchedAt)}
+                                                </span>
+                                              )}
+                                            </div>
+                                            {partial && partial.progressPercent > 0 && (
+                                              <div className="max-w-[220px] pt-0.5">
+                                                <ProgressBar
+                                                  value={partial.progressPercent}
+                                                  label={t("detail.playbackProgressAria", { code })}
+                                                />
+                                              </div>
+                                            )}
+                                            {episode.overview && (
+                                              <p className="line-clamp-2 text-xs leading-relaxed text-ink-secondary">
+                                                {episode.overview}
+                                              </p>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
+                                          <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={
+                                              ignoringEpisodeId === episode.id || seasonIgnored
+                                            }
+                                            aria-label={
+                                              ignored
+                                                ? `${t("detail.unignoreEpisodeAria")} ${code}`
+                                                : `${t("detail.ignoreEpisodeAria")} ${code}`
+                                            }
+                                            title={
+                                              seasonIgnored
+                                                ? t("detail.episodeIgnoredBySeasonHint")
+                                                : ignored
+                                                  ? t("detail.unignoreEpisodeAria")
+                                                  : t("detail.ignoreEpisodeAria")
+                                            }
+                                            onClick={() =>
+                                              void handleToggleEpisodeIgnored(episode, !ignored)
+                                            }
+                                          >
+                                            {ignored ? (
+                                              <Eye className="h-3.5 w-3.5" />
+                                            ) : (
+                                              <EyeOff className="h-3.5 w-3.5" />
+                                            )}
+                                          </Button>
+                                          {(() => {
+                                            const epHasReminder = hasEpisodeReminder(
+                                              resolvedMediaItemId,
+                                              episode.id,
+                                            );
+                                            return (
+                                              <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                className={
+                                                  epHasReminder
+                                                    ? "bg-accent/15 text-accent-hover hover:bg-accent/25"
+                                                    : undefined
+                                                }
+                                                aria-label={
+                                                  epHasReminder
+                                                    ? t("reminders.editEpisodeReminderAria", {
+                                                        code,
+                                                      })
+                                                    : t("reminders.setEpisodeReminderAria", {
+                                                        code,
+                                                      })
+                                                }
+                                                title={
+                                                  epHasReminder
+                                                    ? t("reminders.activeReminderBtn")
+                                                    : t("reminders.setReminderBtn")
+                                                }
+                                                onClick={() =>
+                                                  setReminderModalState({
+                                                    open: true,
+                                                    scope: "episode",
+                                                    seasonNumber: episode.seasonNumber,
+                                                    episode: {
+                                                      id: episode.id,
+                                                      seasonNumber: episode.seasonNumber,
+                                                      episodeNumber: episode.episodeNumber,
+                                                      name: episode.name,
+                                                      airDate: episode.airDate,
+                                                    },
+                                                  })
+                                                }
+                                              >
+                                                {epHasReminder ? (
+                                                  <BellRing className="h-3.5 w-3.5 text-accent" />
+                                                ) : (
+                                                  <Bell className="h-3.5 w-3.5" />
+                                                )}
+                                              </Button>
+                                            );
+                                          })()}
+                                          <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            aria-label={t("detail.logEpisodeWithDateAria", {
+                                              code,
+                                            })}
+                                            title={t("logModal.logWithDetails")}
+                                            onClick={() => {
+                                              setLogModalEpisodeId(episode.id);
+                                              setLogModalOpen(true);
+                                            }}
+                                          >
+                                            <Calendar className="h-3.5 w-3.5" />
+                                          </Button>
+                                          <Button
+                                            variant={watched ? "secondary" : "primary"}
+                                            size="sm"
+                                            disabled={loggingEpisodeId === episode.id}
+                                            onClick={() => void handleLogEpisode(episode)}
+                                          >
+                                            {watched ? (
+                                              <>
+                                                <Repeat className="h-3.5 w-3.5" />
+                                                {loggingEpisodeId === episode.id
+                                                  ? t("detail.logging")
+                                                  : t("detail.logRewatch")}
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Check className="h-3.5 w-3.5" />
+                                                {loggingEpisodeId === episode.id
+                                                  ? t("common.saving")
+                                                  : t("common.markWatched")}
+                                              </>
+                                            )}
+                                          </Button>
+                                        </div>
+                                      </li>
+                                    );
+                                  })}
+                                </ol>
+                              ) : null}
+                            </>
+                          );
+                        })()}
                       </CardContent>
                     </Card>
                   ) : null}
