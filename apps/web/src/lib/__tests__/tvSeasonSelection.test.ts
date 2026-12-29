@@ -7,6 +7,7 @@ import type {
 } from "@oryven/shared";
 import { describe, expect, it } from "vitest";
 import {
+  getSeasonListEpisodes,
   isTvShowActivelyWatched,
   pickDefaultSeason,
   pickSeasonSpotlightEpisode,
@@ -325,6 +326,30 @@ describe("tvSeasonSelection", () => {
       });
 
       expect(spotlight).toBeNull();
+    });
+  });
+
+  describe("getSeasonListEpisodes", () => {
+    it("deduplicates the first episode when it is already shown in the spotlight card", () => {
+      const s6e1 = makeEpisode({ seasonNumber: 6, episodeNumber: 1 });
+      const s6e2 = makeEpisode({ seasonNumber: 6, episodeNumber: 2 });
+      const s6e3 = makeEpisode({ seasonNumber: 6, episodeNumber: 3 });
+
+      expect(getSeasonListEpisodes([s6e1, s6e2, s6e3], s6e1)).toEqual([s6e2, s6e3]);
+    });
+
+    it("keeps all episodes when the spotlight episode is not the first episode", () => {
+      const s5e1 = makeEpisode({ seasonNumber: 5, episodeNumber: 1, watchCount: 1 });
+      const s5e2 = makeEpisode({ seasonNumber: 5, episodeNumber: 2, watchCount: 0 });
+
+      expect(getSeasonListEpisodes([s5e1, s5e2], s5e2)).toEqual([s5e1, s5e2]);
+    });
+
+    it("keeps all episodes when there is no spotlight episode", () => {
+      const s1e1 = makeEpisode({ seasonNumber: 1, episodeNumber: 1 });
+      const s1e2 = makeEpisode({ seasonNumber: 1, episodeNumber: 2 });
+
+      expect(getSeasonListEpisodes([s1e1, s1e2], null)).toEqual([s1e1, s1e2]);
     });
   });
 });
