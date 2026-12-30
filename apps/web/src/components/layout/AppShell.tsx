@@ -208,7 +208,7 @@ function OryvenBrand({ collapsed = false }: { collapsed?: boolean }) {
       )}
     >
       <span className="relative inline-flex shrink-0">
-        <img src="/favicon.svg?v=3" alt="" width={28} height={28} className="h-7 w-7 shrink-0" />
+        <img src="/favicon.svg?v=4" alt="" width={28} height={28} className="h-7 w-7 shrink-0" />
         <SeasonalBrandAccent />
       </span>
       {!collapsed && (

@@ -16,3 +16,6 @@ fi
 if [ -f /usr/share/nginx/html/manifest.webmanifest ]; then
   sed -i "s/?v=[^\"' ]*/?v=${VERSION}/g" /usr/share/nginx/html/manifest.webmanifest
 fi
+if [ -f /usr/share/nginx/html/sw.js ]; then
+  sed -i "s/?v=[^\"' ]*/?v=${VERSION}/g" /usr/share/nginx/html/sw.js
+fi

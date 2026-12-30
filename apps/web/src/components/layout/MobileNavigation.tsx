@@ -187,7 +187,7 @@ export function MobileNavigation({
                 className="oryven-dock inline-flex h-9 max-w-[min(62vw,220px)] cursor-pointer items-center justify-center gap-2 rounded-full px-3.5 text-xs font-semibold tracking-tight text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <img
-                  src="/favicon.svg?v=3"
+                  src="/favicon.svg?v=4"
                   alt=""
                   width={18}
                   height={18}
