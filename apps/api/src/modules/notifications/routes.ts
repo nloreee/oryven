@@ -16,15 +16,18 @@ import {
   withUserContext,
 } from "@oryven/database";
 import {
+  computeReminderTriggerTimestamp,
   createMediaReminderSchema,
   createNotificationChannelSchema,
+  formatEpisodeRangeCode,
+  type MediaReminderNextRelease,
   type NotificationProvider,
   type ReminderScope,
   type ReminderStatus,
   updateMediaReminderSchema,
   updateNotificationChannelSchema,
 } from "@oryven/shared";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { MiddlewareHandler } from "hono";
 import type { AppEnv } from "../../types.ts";
 import { getAuthContext, requireRole } from "../authorization/middleware.ts";
@@ -89,6 +92,10 @@ function toReminderDto(
     name: string;
     airDate: string | null;
   } | null,
+  extra?: {
+    channelName?: string | null;
+    nextRelease?: MediaReminderNextRelease | null;
+  },
 ) {
   return {
     id: row.id,
@@ -99,6 +106,7 @@ function toReminderDto(
     seasonNumber: row.seasonNumber ?? null,
     tvEpisodeId: row.tvEpisodeId ?? null,
     channelId: row.channelId,
+    channelName: extra?.channelName ?? null,
     offsetDays: row.offsetDays ?? 0,
     notifyTime: row.notifyTime ?? "09:00",
     remindAt: row.remindAt ? row.remindAt.toISOString() : null,
@@ -107,6 +115,7 @@ function toReminderDto(
     sentAt: row.sentAt ? row.sentAt.toISOString() : null,
     mediaItem: media,
     episode: episode?.id ? episode : null,
+    nextRelease: extra?.nextRelease ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -493,7 +502,7 @@ export function registerNotificationsRoutes(
     const bucket = c.req.query("bucket"); // upcoming | needs_scheduling | history
     const mediaItemId = c.req.query("mediaItemId");
 
-    const items = await withUserContext(deps.db, auth.user.id, async (tx) => {
+    const result = await withUserContext(deps.db, auth.user.id, async (tx) => {
       const filters = [eq(mediaReminders.userId, auth.user.id)];
       if (mediaItemId && z.string().uuid().safeParse(mediaItemId).success) {
         filters.push(eq(mediaReminders.mediaItemId, mediaItemId));
@@ -516,12 +525,27 @@ export function registerNotificationsRoutes(
             name: tvEpisodes.name,
             airDate: tvEpisodes.airDate,
           },
+          channelName: notificationChannels.name,
         })
         .from(mediaReminders)
         .innerJoin(mediaItems, eq(mediaReminders.mediaItemId, mediaItems.id))
         .leftJoin(tvEpisodes, eq(mediaReminders.tvEpisodeId, tvEpisodes.id))
+        .leftJoin(notificationChannels, eq(mediaReminders.channelId, notificationChannels.id))
         .where(and(...filters))
         .orderBy(asc(mediaReminders.remindAt), desc(mediaReminders.createdAt));
+
+      const counts = {
+        upcoming: 0,
+        needsScheduling: 0,
+        history: 0,
+      };
+      for (const entry of rows) {
+        if (entry.reminder.status === "upcoming") counts.upcoming += 1;
+        else if (entry.reminder.status === "needs_scheduling") counts.needsScheduling += 1;
+        else if (entry.reminder.status === "sent" || entry.reminder.status === "dismissed") {
+          counts.history += 1;
+        }
+      }
 
       const filtered = rows.filter((entry) => {
         if (bucket === "upcoming") return entry.reminder.status === "upcoming";
@@ -532,10 +556,155 @@ export function registerNotificationsRoutes(
         return true;
       });
 
-      return filtered.map((entry) => toReminderDto(entry.reminder, entry.media, entry.episode));
+      const now = new Date();
+      const todayIso = now.toISOString().slice(0, 10);
+      const lookbackIso = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+      const tvShowIdsForNextRelease = Array.from(
+        new Set(
+          filtered
+            .filter(
+              (entry) =>
+                entry.reminder.status === "upcoming" &&
+                entry.media.mediaType === "tv_show" &&
+                entry.reminder.scope !== "episode" &&
+                !entry.reminder.remindAt,
+            )
+            .map((entry) => entry.media.id),
+        ),
+      );
+
+      const upcomingTvEpisodes =
+        tvShowIdsForNextRelease.length > 0
+          ? await tx
+              .select({
+                id: tvEpisodes.id,
+                mediaItemId: tvEpisodes.mediaItemId,
+                seasonNumber: tvEpisodes.seasonNumber,
+                episodeNumber: tvEpisodes.episodeNumber,
+                name: tvEpisodes.name,
+                airDate: tvEpisodes.airDate,
+              })
+              .from(tvEpisodes)
+              .where(
+                and(
+                  inArray(tvEpisodes.mediaItemId, tvShowIdsForNextRelease),
+                  gte(tvEpisodes.seasonNumber, 1),
+                  isNotNull(tvEpisodes.airDate),
+                  gte(tvEpisodes.airDate, lookbackIso),
+                ),
+              )
+              .orderBy(
+                asc(tvEpisodes.airDate),
+                asc(tvEpisodes.seasonNumber),
+                asc(tvEpisodes.episodeNumber),
+              )
+          : [];
+
+      const episodesByShow = new Map<string, typeof upcomingTvEpisodes>();
+      for (const ep of upcomingTvEpisodes) {
+        const list = episodesByShow.get(ep.mediaItemId) ?? [];
+        list.push(ep);
+        episodesByShow.set(ep.mediaItemId, list);
+      }
+
+      const resolveNextRelease = (
+        entry: (typeof filtered)[number],
+      ): MediaReminderNextRelease | null => {
+        const { reminder, media, episode } = entry;
+        if (reminder.status !== "upcoming") return null;
+
+        const offsetDays = reminder.offsetDays ?? 0;
+        const notifyTime = reminder.notifyTime ?? "09:00";
+
+        if (reminder.remindAt) {
+          const epObj = episode?.id ? episode : null;
+          return {
+            date: reminder.remindAt.toISOString().slice(0, 10),
+            triggerAt: reminder.remindAt.toISOString(),
+            episodeCount: epObj ? 1 : 0,
+            episodeCode: epObj ? formatEpisodeRangeCode([epObj]) : null,
+            episodeName: epObj?.name ?? null,
+          };
+        }
+
+        if (media.mediaType === "movie") {
+          if (!media.releaseDate) return null;
+          const triggerAt = computeReminderTriggerTimestamp(
+            media.releaseDate,
+            offsetDays,
+            notifyTime,
+          );
+          if (media.releaseDate < todayIso && (!triggerAt || triggerAt <= now)) {
+            return null;
+          }
+          return {
+            date: media.releaseDate,
+            triggerAt: triggerAt ? triggerAt.toISOString() : null,
+            episodeCount: 0,
+            episodeCode: null,
+            episodeName: null,
+          };
+        }
+
+        if (reminder.scope === "episode" && episode?.id && episode.airDate) {
+          const triggerAt = computeReminderTriggerTimestamp(
+            episode.airDate,
+            offsetDays,
+            notifyTime,
+          );
+          return {
+            date: episode.airDate,
+            triggerAt: triggerAt ? triggerAt.toISOString() : null,
+            episodeCount: 1,
+            episodeCode: formatEpisodeRangeCode([episode]),
+            episodeName: episode.name || null,
+          };
+        }
+
+        const showEpisodes = episodesByShow.get(media.id) ?? [];
+        const createdDateIso = reminder.createdAt.toISOString().slice(0, 10);
+        const candidates = showEpisodes.filter((ep) => {
+          if (!ep.airDate || ep.airDate < createdDateIso) return false;
+          if (
+            reminder.scope === "season" &&
+            reminder.seasonNumber !== null &&
+            ep.seasonNumber !== reminder.seasonNumber
+          ) {
+            return false;
+          }
+          const triggerAt = computeReminderTriggerTimestamp(ep.airDate, offsetDays, notifyTime);
+          return ep.airDate >= todayIso || (triggerAt !== null && triggerAt > now);
+        });
+
+        const first = candidates[0];
+        if (!first?.airDate) return null;
+
+        const nextDate = first.airDate;
+        const sameDayBatch = candidates.filter((ep) => ep.airDate === nextDate);
+        const triggerAt = computeReminderTriggerTimestamp(nextDate, offsetDays, notifyTime);
+
+        return {
+          date: nextDate,
+          triggerAt: triggerAt ? triggerAt.toISOString() : null,
+          episodeCount: sameDayBatch.length,
+          episodeCode: formatEpisodeRangeCode(sameDayBatch),
+          episodeName: sameDayBatch.length === 1 ? (sameDayBatch[0]?.name ?? null) : null,
+        };
+      };
+
+      return {
+        items: filtered.map((entry) =>
+          toReminderDto(entry.reminder, entry.media, entry.episode, {
+            channelName: entry.channelName ?? null,
+            nextRelease: resolveNextRelease(entry),
+          }),
+        ),
+        counts,
+      };
     });
 
-    return c.json({ items }, 200);
+    return c.json(result, 200);
   });
 
   app.post("/api/v1/reminders", async (c) => {

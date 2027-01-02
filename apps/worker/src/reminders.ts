@@ -12,42 +12,30 @@ import {
   users,
   withSystemBypassRls,
 } from "@oryven/database";
-import { translateFromDictionaries } from "@oryven/shared";
+import {
+  computeReminderTriggerTimestamp,
+  formatEpisodeRangeCode,
+  translateFromDictionaries,
+} from "@oryven/shared";
 import { and, eq, gte, inArray, isNotNull } from "drizzle-orm";
+
+export { computeReminderTriggerTimestamp };
+
+export interface ReminderEpisodeSummary {
+  seasonNumber: number;
+  episodeNumber: number;
+  name?: string | null;
+}
 
 export interface ReminderFormatInput {
   mediaTitle: string;
   mediaType: string;
   scope: "media" | "season" | "episode";
   seasonNumber?: number | null;
-  episode?: {
-    seasonNumber: number;
-    episodeNumber: number;
-    name: string;
-  } | null;
+  episode?: ReminderEpisodeSummary | null;
+  episodes?: ReadonlyArray<ReminderEpisodeSummary> | null;
   note?: string | null;
   locale?: string | null;
-}
-
-/**
- * Computes the UTC trigger timestamp for a release date (`YYYY-MM-DD`),
- * day offset (e.g. -1 for 1 day before, 0 for release day, +1 for 1 day after),
- * and user-selected notification time (`HH:MM`).
- */
-export function computeReminderTriggerTimestamp(
-  releaseDate: string | null | undefined,
-  offsetDays: number,
-  notifyTime: string,
-): Date | null {
-  if (!releaseDate || !/^\d{4}-\d{2}-\d{2}$/.test(releaseDate)) {
-    return null;
-  }
-  const [y, m, d] = releaseDate.split("-").map(Number) as [number, number, number];
-  const [hh, mm] = /^([01]\d|2[0-3]):([0-5]\d)$/.test(notifyTime)
-    ? (notifyTime.split(":").map(Number) as [number, number])
-    : [9, 0];
-  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays, hh, mm, 0, 0));
-  return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
 export function resolveReminderTriggerTimestamp(params: {
@@ -62,14 +50,39 @@ export function resolveReminderTriggerTimestamp(params: {
   return computeReminderTriggerTimestamp(params.releaseDate, params.offsetDays, params.notifyTime);
 }
 
+function normalizeEpisodeBatch(input: ReminderFormatInput): ReminderEpisodeSummary[] {
+  const raw =
+    input.episodes && input.episodes.length > 0
+      ? input.episodes
+      : input.episode
+        ? [input.episode]
+        : [];
+  return [...raw].sort((a, b) =>
+    a.seasonNumber !== b.seasonNumber
+      ? a.seasonNumber - b.seasonNumber
+      : a.episodeNumber - b.episodeNumber,
+  );
+}
+
 export function formatReminderTargetLabel(input: ReminderFormatInput): string {
   const locale = input.locale?.trim() || "en";
-  if (input.episode) {
-    const s = String(input.episode.seasonNumber).padStart(2, "0");
-    const e = String(input.episode.episodeNumber).padStart(2, "0");
+  const batch = normalizeEpisodeBatch(input);
+  if (batch.length > 1) {
+    const code = formatEpisodeRangeCode(batch);
+    const multiLabel =
+      translateFromDictionaries("reminders.multiEpisodeLabel", locale, {
+        code,
+        count: batch.length,
+      }) ?? `${code} (${batch.length} episodes)`;
+    return `${input.mediaTitle} · ${multiLabel}`;
+  }
+  const single = batch[0];
+  if (batch.length === 1 && single) {
+    const s = String(single.seasonNumber).padStart(2, "0");
+    const e = String(single.episodeNumber).padStart(2, "0");
     const epCode = `S${s}E${e}`;
-    return input.episode.name
-      ? `${input.mediaTitle} · ${epCode} — ${input.episode.name}`
+    return single.name?.trim()
+      ? `${input.mediaTitle} · ${epCode} — ${single.name.trim()}`
       : `${input.mediaTitle} · ${epCode}`;
   }
   if (input.scope === "season" && input.seasonNumber !== null && input.seasonNumber !== undefined) {
@@ -82,22 +95,48 @@ export function formatReminderTargetLabel(input: ReminderFormatInput): string {
   return input.mediaTitle;
 }
 
+const MAX_LISTED_BATCH_EPISODES = 6;
+
 export function formatReminderNotificationContent(input: ReminderFormatInput): {
   targetLabel: string;
   title: string;
   message: string;
 } {
   const locale = input.locale?.trim() || "en";
+  const batch = normalizeEpisodeBatch(input);
   const targetLabel = formatReminderTargetLabel(input);
   const title =
     translateFromDictionaries("notificationsInbox.typeMediaReminder", locale, {
       title: targetLabel,
     }) ?? `Reminder: ${targetLabel}`;
 
-  const defaultBody =
-    translateFromDictionaries("reminders.notificationDefaultBody", locale, {
-      title: targetLabel,
-    }) ?? `New release reminder for ${targetLabel}.`;
+  let defaultBody: string;
+  if (batch.length > 1) {
+    const listed = batch.slice(0, MAX_LISTED_BATCH_EPISODES).map((ep) => {
+      const s = String(ep.seasonNumber).padStart(2, "0");
+      const e = String(ep.episodeNumber).padStart(2, "0");
+      const epCode = `S${s}E${e}`;
+      return ep.name?.trim() ? `${epCode} — ${ep.name.trim()}` : epCode;
+    });
+    const remaining = batch.length - listed.length;
+    if (remaining > 0) {
+      const moreLabel =
+        translateFromDictionaries("reminders.multiEpisodeMore", locale, { count: remaining }) ??
+        `+${remaining} more`;
+      listed.push(moreLabel);
+    }
+    const episodesText = listed.join(", ");
+    defaultBody =
+      translateFromDictionaries("reminders.multiEpisodeBody", locale, {
+        count: batch.length,
+        episodes: episodesText,
+      }) ?? `${batch.length} new episodes releasing: ${episodesText}`;
+  } else {
+    defaultBody =
+      translateFromDictionaries("reminders.notificationDefaultBody", locale, {
+        title: targetLabel,
+      }) ?? `New release reminder for ${targetLabel}.`;
+  }
 
   const message = input.note?.trim() ? input.note.trim() : defaultBody;
   return { targetLabel, title, message };
@@ -110,9 +149,9 @@ export function formatReminderNotificationContent(input: ReminderFormatInput): {
  * - Single Episode (`scope="episode"`): triggers when `episode.airDate + offsetDays @ notifyTime <= now`,
  *   records delivery under key `episode.id`, and marks the reminder `sent`.
  * - Whole Season (`scope="season"`) & Whole Series (`scope="media"`, `mediaType="tv_show"`):
- *   continuously monitors episodes airing on/after the reminder creation date; for each episode whose
- *   `airDate + offsetDays @ notifyTime <= now` and not yet in `media_reminder_deliveries`, atomically
- *   inserts a delivery record (preventing duplicates) and dispatches in-app + external channel notifications.
+ *   continuously monitors episodes airing on/after the reminder creation date; all due undelivered
+ *   episodes for the same reminder are atomically claimed in `media_reminder_deliveries` and
+ *   coalesced into a single notification (preventing spam when multiple episodes drop together).
  */
 export async function dispatchDueMediaReminders(
   db: OryvenDatabase,
@@ -205,33 +244,50 @@ export async function dispatchDueMediaReminders(
 
     let deliveredCount = 0;
 
-    const deliverOne = async (params: {
+    type DueEpisodeRow = {
+      id: string;
+      seasonNumber: number;
+      episodeNumber: number;
+      name: string;
+    };
+
+    const deliverBatch = async (params: {
       reminder: typeof mediaReminders.$inferSelect;
       media: { id: string; title: string; mediaType: string };
-      deliveryKey: string;
-      episode: {
-        id: string;
-        seasonNumber: number;
-        episodeNumber: number;
-        name: string;
-      } | null;
+      deliveries: Array<{ deliveryKey: string; tvEpisodeId: string | null }>;
+      episodes: DueEpisodeRow[];
       markReminderSent: boolean;
     }): Promise<boolean> => {
+      if (params.deliveries.length === 0) {
+        return false;
+      }
+
       const inserted = await tx
         .insert(mediaReminderDeliveries)
-        .values({
-          reminderId: params.reminder.id,
-          tvEpisodeId: params.episode?.id ?? null,
-          deliveryKey: params.deliveryKey,
-        })
+        .values(
+          params.deliveries.map((d) => ({
+            reminderId: params.reminder.id,
+            tvEpisodeId: d.tvEpisodeId,
+            deliveryKey: d.deliveryKey,
+          })),
+        )
         .onConflictDoNothing({
           target: [mediaReminderDeliveries.reminderId, mediaReminderDeliveries.deliveryKey],
         })
-        .returning({ id: mediaReminderDeliveries.id });
+        .returning({ deliveryKey: mediaReminderDeliveries.deliveryKey });
 
       if (inserted.length === 0) {
         return false;
       }
+
+      const claimedKeySet = new Set(inserted.map((row) => row.deliveryKey));
+      const claimedEpisodes = params.episodes
+        .filter((ep) => claimedKeySet.has(ep.id))
+        .sort((a, b) =>
+          a.seasonNumber !== b.seasonNumber
+            ? a.seasonNumber - b.seasonNumber
+            : a.episodeNumber - b.episodeNumber,
+        );
 
       const allowReminders = notifyRemindersByUser.get(params.reminder.userId) ?? true;
       if (allowReminders) {
@@ -240,12 +296,14 @@ export async function dispatchDueMediaReminders(
           params.reminder.scope === "season" || params.reminder.scope === "episode"
             ? params.reminder.scope
             : ("media" as const);
+        const singleEpisode = claimedEpisodes.length === 1 ? (claimedEpisodes[0] ?? null) : null;
         const { targetLabel, title, message } = formatReminderNotificationContent({
           mediaTitle: params.media.title,
           mediaType: params.media.mediaType,
           scope,
           seasonNumber: params.reminder.seasonNumber,
-          episode: params.episode,
+          episode: singleEpisode,
+          episodes: claimedEpisodes.length > 1 ? claimedEpisodes : null,
           note: params.reminder.note,
           locale,
         });
@@ -259,8 +317,8 @@ export async function dispatchDueMediaReminders(
           userId: params.reminder.userId,
           actorId: null,
           type: "media_reminder",
-          targetType: params.episode ? "tv_episode" : "media_item",
-          targetId: params.episode?.id ?? params.media.id,
+          targetType: singleEpisode ? "tv_episode" : "media_item",
+          targetId: singleEpisode?.id ?? params.media.id,
           title: "",
           titleParams: { title: targetLabel },
           body: message.slice(0, 500),
@@ -315,11 +373,16 @@ export async function dispatchDueMediaReminders(
               ? ((episodesByShow.get(media.id) ?? []).find((e) => e.id === reminder.tvEpisodeId) ??
                 null)
               : null;
-          await deliverOne({
+          await deliverBatch({
             reminder,
             media,
-            deliveryKey: ep?.id ?? (media.mediaType === "movie" ? "movie" : "scheduled"),
-            episode: ep,
+            deliveries: [
+              {
+                deliveryKey: ep?.id ?? (media.mediaType === "movie" ? "movie" : "scheduled"),
+                tvEpisodeId: ep?.id ?? null,
+              },
+            ],
+            episodes: ep ? [ep] : [],
             markReminderSent: true,
           });
         }
@@ -334,11 +397,11 @@ export async function dispatchDueMediaReminders(
           notifyTime,
         );
         if (triggerAt && triggerAt <= now) {
-          await deliverOne({
+          await deliverBatch({
             reminder,
             media,
-            deliveryKey: "movie",
-            episode: null,
+            deliveries: [{ deliveryKey: "movie", tvEpisodeId: null }],
+            episodes: [],
             markReminderSent: true,
           });
         }
@@ -352,38 +415,46 @@ export async function dispatchDueMediaReminders(
         if (!ep?.airDate) continue;
         const triggerAt = computeReminderTriggerTimestamp(ep.airDate, offsetDays, notifyTime);
         if (triggerAt && triggerAt <= now) {
-          await deliverOne({
+          await deliverBatch({
             reminder,
             media,
-            deliveryKey: ep.id,
-            episode: ep,
+            deliveries: [{ deliveryKey: ep.id, tvEpisodeId: ep.id }],
+            episodes: [ep],
             markReminderSent: true,
           });
         }
         continue;
       }
 
-      // 3. Whole Season or Whole Series reminder (continuous: fires for each newly aired episode)
+      // 3. Whole Season or Whole Series reminder (continuous: coalesces all due episodes into 1 notification)
       const createdDateIso = reminder.createdAt.toISOString().slice(0, 10);
-      const eligibleEpisodes = showEpisodes.filter((ep) => {
-        if (!ep.airDate || ep.airDate < createdDateIso) return false;
-        if (reminder.scope === "season" && reminder.seasonNumber !== null) {
-          return ep.seasonNumber === reminder.seasonNumber;
-        }
-        return true;
-      });
+      const dueEpisodes = showEpisodes
+        .filter((ep) => {
+          if (!ep.airDate || ep.airDate < createdDateIso) return false;
+          if (
+            reminder.scope === "season" &&
+            reminder.seasonNumber !== null &&
+            ep.seasonNumber !== reminder.seasonNumber
+          ) {
+            return false;
+          }
+          const triggerAt = computeReminderTriggerTimestamp(ep.airDate, offsetDays, notifyTime);
+          return triggerAt !== null && triggerAt <= now;
+        })
+        .sort((a, b) =>
+          a.seasonNumber !== b.seasonNumber
+            ? a.seasonNumber - b.seasonNumber
+            : a.episodeNumber - b.episodeNumber,
+        );
 
-      for (const ep of eligibleEpisodes) {
-        const triggerAt = computeReminderTriggerTimestamp(ep.airDate, offsetDays, notifyTime);
-        if (triggerAt && triggerAt <= now) {
-          await deliverOne({
-            reminder,
-            media,
-            deliveryKey: ep.id,
-            episode: ep,
-            markReminderSent: false,
-          });
-        }
+      if (dueEpisodes.length > 0) {
+        await deliverBatch({
+          reminder,
+          media,
+          deliveries: dueEpisodes.map((ep) => ({ deliveryKey: ep.id, tvEpisodeId: ep.id })),
+          episodes: dueEpisodes,
+          markReminderSent: false,
+        });
       }
     }
 
